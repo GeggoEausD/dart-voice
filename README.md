@@ -1,0 +1,60 @@
+# Dart Voice 🎯🎙️
+
+X01-Darts-App (301 / 501 / 701) für **iOS und Android**. Die Ergebnisse trägst du per Sprache ein.
+Gebaut mit Capacitor 8: Web-Oberfläche in `www/`, native Projekte in `ios/` und `android/`.
+
+## Funktionen
+- Spielmodi **301, 501, 701**
+- **Single In / Double In / Master In** und **Single Out / Double Out / Master Out**
+- 1–8 Spieler, Legs „First to N“, Statistik (3-Dart-Average, 180er, 140+, höchstes Finish)
+- **Spracheingabe** (Deutsch) mit nativer Spracherkennung (iOS Speech Framework / Android SpeechRecognizer)
+  - Freihand-Modus: Das Mikrofon bleibt an, du musst das Handy nicht anfassen.
+  - Sprachausgabe sagt Score und Rest an („Einhundertachtzig! Spieler 2, du brauchst 121“).
+- Checkout-Vorschläge je nach Out-Regel, Überworfen-Erkennung, unbegrenztes Rückgängig
+- Tastenfeld als Alternative (Einzel-Darts oder Summe)
+- Der Spielstand wird automatisch gespeichert, das Display bleibt während des Spiels an.
+
+## Sprachbefehle
+| Was | Beispiele |
+|---|---|
+| Ganze Aufnahme | „hundertvierzig“, „180“, „sechsundzwanzig Punkte“, „kein Score“ |
+| Einzelne Darts | „Triple 20, Doppel 16, Single 5“, „T20 T19 D12“, „zwanzig zwanzig fünf“ |
+| Bull | „Bull“ / „Bullseye“ = 50 · „Single Bull“ / „25“ = 25 |
+| Fehlwurf | „daneben“, „Miss“, „drei daneben“ |
+| Korrektur | „rückgängig“, „zurück“, „Korrektur“ |
+| Aufnahme beenden | „weiter“, „nächster“ |
+| Überworfen | „überworfen“, „Bust“ |
+
+Wenn du nur eine Zahl sagst, gilt sie als Summe der Aufnahme. Sagst du zwei oder drei Zahlen ohne Zusatz, zählt jede als Single-Dart.
+Bei Double/Master Out wertet die App eine Summe nur dann als Finish, wenn sie mit der Out-Regel überhaupt möglich ist.
+Wer das Finish genau festhalten will, sagt die Darts einzeln an.
+
+## Bauen
+
+Voraussetzungen: Node 20 oder neuer. Für iOS: macOS mit Xcode 16 oder neuer und CocoaPods bzw. SPM. Für Android: Android Studio.
+
+```bash
+npm install
+npm test            # Parser- und Regel-Tests
+npx cap sync        # Web-Code in die nativen Projekte kopieren
+
+npx cap open ios      # Xcode öffnen → Team/Signing wählen → auf iPhone starten
+npx cap open android  # Android Studio öffnen → Run / Build APK
+```
+
+Berechtigungen sind schon eingetragen:
+- iOS (`ios/App/App/Info.plist`): `NSMicrophoneUsageDescription`, `NSSpeechRecognitionUsageDescription`
+- Android (`AndroidManifest.xml`): `RECORD_AUDIO` sowie Queries für Spracherkennung und TTS
+
+Für den Store: Bundle-ID `de.dartvoice.app` in `capacitor.config.json` (und in Xcode/Gradle) auf deine eigene ID ändern.
+
+### Schnell im Browser testen
+`www/index.html` über einen lokalen Webserver öffnen (z. B. `npx serve www`).
+Die Spracherkennung klappt dort in Chrome (Desktop/Android) und Safari. Am Handy brauchst du dafür HTTPS.
+
+## Aufbau
+- `www/js/parser.js`: wandelt gesprochenen deutschen Text in Darts bzw. Punkte um (Zahlwörter wie „hunderteinundvierzig“)
+- `www/js/engine.js`: X01-Regeln (In/Out, Bust, Legs, Statistik, Undo)
+- `www/js/checkout.js`: Finish-Wege
+- `www/js/speech.js`: Spracherkennung und Sprachausgabe (nativ über Capacitor-Plugins, im Browser über die Web Speech API)
+- `www/js/app.js`: Oberfläche

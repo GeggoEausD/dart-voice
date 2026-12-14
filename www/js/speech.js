@@ -1,0 +1,192 @@
+/*
+ * Spracherkennung + Sprachausgabe.
+ * - In der nativen App (iOS/Android über Capacitor): Plugins
+ *   @capacitor-community/speech-recognition und @capacitor-community/text-to-speech
+ * - Im Browser: Web Speech API (Chrome, Edge, Safari)
+ */
+(function (root) {
+  'use strict';
+  const Cap = root.Capacitor;
+  const isNative = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
+  const plugin = name => (Cap && Cap.registerPlugin ? Cap.registerPlugin(name) : (Cap && Cap.Plugins && Cap.Plugins[name]));
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+  class Voice {
+    constructor(opts) {
+      this.lang = opts.lang || 'de-DE';
+      this.onResult = opts.onResult || (() => {});   // (alternativen[]) => void
+      this.onPartial = opts.onPartial || (() => {});
+      this.onState = opts.onState || (() => {});     // 'idle' | 'listening' | 'speaking'
+      this.onError = opts.onError || (() => {});
+      this.silenceMs = opts.silenceMs || 1100;
+      this.handsFree = false;
+      this.listening = false;
+      this.speaking = false;
+      this.ttsEnabled = true;
+      this._stopRequested = false;
+      this.native = isNative;
+      this.SR = isNative ? plugin('SpeechRecognition') : null;
+      this.TTS = isNative ? plugin('TextToSpeech') : null;
+      this.WebSR = root.SpeechRecognition || root.webkitSpeechRecognition || null;
+    }
+
+    get supported() { return this.native ? !!this.SR : !!this.WebSR; }
+
+    async ensurePermission() {
+      if (!this.native) return true;
+      try {
+        const av = await this.SR.available();
+        if (!av.available) { this.onError('Spracherkennung auf diesem Gerät nicht verfügbar'); return false; }
+        let st = await this.SR.checkPermissions();
+        if (st.speechRecognition !== 'granted') st = await this.SR.requestPermissions();
+        if (st.speechRecognition !== 'granted') { this.onError('Mikrofon-/Spracherkennungs-Berechtigung fehlt'); return false; }
+        return true;
+      } catch (e) { this.onError('Berechtigung: ' + (e.message || e)); return false; }
+    }
+
+    /** Einmal zuhören; liefert Liste von Alternativen oder null. */
+    listenOnce() {
+      return this.native ? this._listenNative() : this._listenWeb();
+    }
+
+    _listenWeb() {
+      return new Promise(resolve => {
+        if (!this.WebSR) { this.onError('Dieser Browser unterstützt keine Spracherkennung'); return resolve(null); }
+        const rec = new this.WebSR();
+        rec.lang = this.lang;
+        rec.interimResults = true;
+        rec.maxAlternatives = 5;
+        rec.continuous = false;
+        let finalAlts = null, lastInterim = null, done = false;
+        const finish = () => { if (done) return; done = true; this._rec = null; resolve(finalAlts || (lastInterim ? [lastInterim] : null)); };
+        rec.onresult = ev => {
+          for (let i = ev.resultIndex; i < ev.results.length; i++) {
+            const r = ev.results[i];
+            if (r.isFinal) {
+              finalAlts = Array.from(r).map(a => a.transcript);
+            } else {
+              lastInterim = r[0].transcript;
+              this.onPartial(lastInterim);
+            }
+          }
+        };
+        rec.onerror = ev => {
+          if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+            this.handsFree = false;
+            this.onError('Mikrofonzugriff verweigert');
+          } else if (ev.error !== 'no-speech' && ev.error !== 'aborted') {
+            this.onError('Spracherkennung: ' + ev.error);
+          }
+        };
+        rec.onend = finish;
+        this._rec = rec;
+        try { rec.start(); } catch (e) { finish(); }
+      });
+    }
+
+    async _listenNative() {
+      const SR = this.SR;
+      let latest = null, done = false, silenceTimer = null, maxTimer = null;
+      const handles = [];
+      return new Promise(async resolve => {
+        const finish = async () => {
+          if (done) return; done = true;
+          clearTimeout(silenceTimer); clearTimeout(maxTimer);
+          this._nativeStop = null;
+          try { await SR.stop(); } catch (e) { /* schon gestoppt */ }
+          for (const h of handles) { try { await h.remove(); } catch (e) { /* egal */ } }
+          resolve(latest);
+        };
+        this._nativeStop = finish;
+        handles.push(await SR.addListener('partialResults', d => {
+          if (!d || !d.matches || !d.matches.length) return;
+          latest = d.matches;
+          this.onPartial(d.matches[0]);
+          clearTimeout(silenceTimer);
+          silenceTimer = setTimeout(finish, this.silenceMs);
+        }));
+        handles.push(await SR.addListener('listeningState', d => {
+          if (d && d.status === 'stopped') setTimeout(finish, 150);
+        }));
+        maxTimer = setTimeout(finish, 9000);
+        try {
+          await SR.start({ language: this.lang, maxResults: 5, partialResults: true, popup: false });
+        } catch (e) {
+          // Android meldet "No match" / Timeout als Fehler -> einfach neu starten
+          finish();
+        }
+      });
+    }
+
+    stop() {
+      this._stopRequested = true;
+      if (this._rec) { try { this._rec.abort(); } catch (e) { /* egal */ } }
+      if (this._nativeStop) this._nativeStop();
+    }
+
+    /** Schleife für Freihand-Modus bzw. Einzelaufnahme */
+    async run(handsFree) {
+      if (this.listening) { this.handsFree = false; this.stop(); return; }
+      this.handsFree = handsFree;
+      if (!(await this.ensurePermission())) return;
+      this._stopRequested = false;
+      this.listening = true;
+      do {
+        while (this.speaking) await sleep(120);
+        if (this._stopRequested) break;
+        this.onState('listening');
+        const epoch = this._epoch;
+        const alts = await this.listenOnce();
+        if (alts && alts.length && !this._stopRequested && epoch === this._epoch) {
+          this.onState('processing');
+          await this.onResult(alts);
+        }
+        if (this.handsFree) await sleep(this.native ? 300 : 150);
+      } while (this.handsFree && !this._stopRequested);
+      this.listening = false;
+      this.onState('idle');
+    }
+
+    async say(text) {
+      if (!this.ttsEnabled || !text) return;
+      const wasListening = this.listening;
+      this.speaking = true;
+      this._epoch = (this._epoch || 0) + 1;
+      if (wasListening) { if (this._rec) try { this._rec.abort(); } catch (e) { /* egal */ } if (this._nativeStop) this._nativeStop(); }
+      this.onState('speaking');
+      try {
+        if (this.native && this.TTS) {
+          await this.TTS.speak({ text, lang: this.lang, rate: 1.05, pitch: 1.0, volume: 1.0, category: 'playback' });
+        } else if (root.speechSynthesis) {
+          await new Promise(res => {
+            const u = new SpeechSynthesisUtterance(text);
+            u.lang = this.lang; u.rate = 1.05;
+            const voices = root.speechSynthesis.getVoices().filter(v => v.lang && v.lang.startsWith('de'));
+            if (voices.length) u.voice = voices[0];
+            u.onend = u.onerror = () => res();
+            root.speechSynthesis.cancel();
+            root.speechSynthesis.speak(u);
+            setTimeout(res, 6000);
+          });
+        }
+      } catch (e) { /* Sprachausgabe optional */ }
+      this.speaking = false;
+      if (this.listening) this.onState('listening');
+      else this.onState('idle');
+    }
+  }
+
+  async function keepAwake(on) {
+    try {
+      if (isNative) {
+        const KA = plugin('KeepAwake');
+        if (KA) await (on ? KA.keepAwake() : KA.allowSleep());
+      } else if (navigator.wakeLock) {
+        if (on && !root._wakeLock) root._wakeLock = await navigator.wakeLock.request('screen');
+        if (!on && root._wakeLock) { await root._wakeLock.release(); root._wakeLock = null; }
+      }
+    } catch (e) { /* optional */ }
+  }
+
+  root.DartVoice = { Voice, keepAwake, isNative };
+})(window);

@@ -1,0 +1,8 @@
+{
+  "appId": "de.dartvoice.app",
+  "appName": "Dart Voice",
+  "webDir": "www",
+  "backgroundColor": "#0f1216",
+  "ios": { "contentInset": "never" },
+  "android": { "backgroundColor": "#0f1216" }
+}

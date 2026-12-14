@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0f1216">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Dart Voice</title>
+<link rel="stylesheet" href="css/app.css">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon-192.webp">
+<link rel="apple-touch-icon" href="icons/icon-512.webp">
+</head>
+<body>
+
+<!-- ============ SETUP ============ -->
+<section id="setup" class="screen active">
+  <header class="setup-head">
+    <div class="logo" aria-hidden="true">
+      <svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="30" fill="#1b2027" stroke="#e5484d" stroke-width="4"/><circle cx="32" cy="32" r="20" fill="none" stroke="#30a46c" stroke-width="4"/><circle cx="32" cy="32" r="10" fill="none" stroke="#e5484d" stroke-width="4"/><circle cx="32" cy="32" r="3.5" fill="#f5d90a"/></svg>
+    </div>
+    <div>
+      <h1>Dart Voice</h1>
+      <p class="sub">X01 – Ergebnisse per Sprache eintragen</p>
+    </div>
+  </header>
+
+  <button id="resumeBtn" class="btn wide ghost hidden">Gespeichertes Spiel fortsetzen</button>
+
+  <div class="card">
+    <h2>Spieler</h2>
+    <div id="playerList"></div>
+    <button id="addPlayer" class="btn ghost small">+ Spieler hinzufügen</button>
+  </div>
+
+  <div class="card">
+    <h2>Spielmodus</h2>
+    <div class="seg" data-key="start">
+      <button data-v="301">301</button><button data-v="501">501</button><button data-v="701">701</button>
+    </div>
+    <h3>Eröffnung (In)</h3>
+    <div class="seg" data-key="inMode">
+      <button data-v="single">Single In</button><button data-v="double">Double In</button><button data-v="master">Master In</button>
+    </div>
+    <h3>Beenden (Out)</h3>
+    <div class="seg" data-key="outMode">
+      <button data-v="single">Single Out</button><button data-v="double">Double Out</button><button data-v="master">Master Out</button>
+    </div>
+    <p class="hint" id="modeHint"></p>
+    <h3>Legs zum Sieg</h3>
+    <div class="stepper">
+      <button id="legsMinus" class="btn ghost small" aria-label="weniger">−</button>
+      <span id="legsVal">1</span>
+      <button id="legsPlus" class="btn ghost small" aria-label="mehr">+</button>
+      <span class="hint inline" id="legsHint">First to 1</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Sprache</h2>
+    <label class="toggle"><input type="checkbox" id="optHandsFree"><span></span>Freihand-Modus (Mikrofon bleibt an)</label>
+    <label class="toggle"><input type="checkbox" id="optTts"><span></span>Sprachausgabe (Score ansagen)</label>
+    <label class="toggle"><input type="checkbox" id="optCallRest"><span></span>Restpunkte ansagen</label>
+    <p class="hint" id="voiceSupport"></p>
+  </div>
+
+  <button id="startBtn" class="btn primary wide big">Spiel starten</button>
+  <button class="btn ghost wide" data-open="help">Sprachbefehle anzeigen</button>
+</section>
+
+<!-- ============ GAME ============ -->
+<section id="game" class="screen">
+  <header class="game-head">
+    <button class="icon-btn" id="menuBtn" aria-label="Menü">
+      <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    </button>
+    <div class="game-title" id="gameTitle">501</div>
+    <button class="icon-btn" data-open="help" aria-label="Hilfe">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5v.7M12 17h.01" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg>
+    </button>
+  </header>
+
+  <div id="board" class="board"></div>
+
+  <div class="visit">
+    <div class="slots" id="slots"></div>
+    <div class="visit-info" id="visitInfo"></div>
+  </div>
+
+  <div class="voice">
+    <div class="transcript" id="transcript">Tippe aufs Mikrofon und sag z. B. „Triple 20, Doppel 16, Single 5“ oder „hundertvierzig“.</div>
+    <div class="mic-row">
+      <button class="btn ghost small" id="undoBtn">↶ Rückgängig</button>
+      <button class="mic" id="micBtn" aria-label="Spracheingabe">
+        <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg>
+        <span class="pulse"></span>
+      </button>
+      <button class="btn ghost small" id="handsFreeBtn">Freihand</button>
+    </div>
+  </div>
+
+  <div class="pad">
+    <div class="tabs">
+      <button class="tab active" data-tab="darts">Einzel-Darts</button>
+      <button class="tab" data-tab="total">Summe</button>
+    </div>
+    <div class="pad-body" id="padDarts">
+      <div class="mods">
+        <button data-mult="1" class="mod active">Single</button>
+        <button data-mult="2" class="mod">Double</button>
+        <button data-mult="3" class="mod">Triple</button>
+      </div>
+      <div class="nums" id="numGrid"></div>
+    </div>
+    <div class="pad-body hidden" id="padTotal">
+      <div class="total-display" id="totalDisplay">0</div>
+      <div class="keys" id="totalKeys"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ OVERLAYS ============ -->
+<div class="overlay" id="menu">
+  <div class="sheet">
+    <h2>Menü</h2>
+    <button class="btn wide ghost" id="mBust">Aufnahme: Überworfen</button>
+    <button class="btn wide ghost" id="mNext">Aufnahme beenden (Rest = Miss)</button>
+    <button class="btn wide ghost" id="mTts">Sprachausgabe: an</button>
+    <button class="btn wide danger" id="mQuit">Spiel beenden</button>
+    <button class="btn wide" data-close>Schließen</button>
+  </div>
+</div>
+
+<div class="overlay" id="help">
+  <div class="sheet scroll">
+    <h2>Sprachbefehle</h2>
+    <table class="cmds">
+      <tr><th>Gesamte Aufnahme</th><td>„hundertvierzig“, „180“, „sechsundzwanzig Punkte“, „null“ / „kein Score“</td></tr>
+      <tr><th>Einzelne Darts</th><td>„Triple 20, Doppel 16, Single 5“<br>„T20 T19 D12“<br>„Zwanzig, Zwanzig, Fünf“ (zwei oder drei Zahlen = Singles)</td></tr>
+      <tr><th>Bull</th><td>„Bull“ / „Bullseye“ / „Doppel Bull“ = 50<br>„Single Bull“ / „25“ = 25</td></tr>
+      <tr><th>Fehlwurf</th><td>„daneben“, „Miss“, „vorbei“, „drei daneben“</td></tr>
+      <tr><th>Korrektur</th><td>„rückgängig“, „zurück“, „Korrektur“</td></tr>
+      <tr><th>Aufnahme beenden</th><td>„weiter“, „nächster“, „fertig“</td></tr>
+      <tr><th>Überworfen</th><td>„überworfen“, „Bust“</td></tr>
+    </table>
+    <h3>Regeln</h3>
+    <ul class="rules">
+      <li><b>Single In:</b> jeder Treffer zählt sofort.</li>
+      <li><b>Double In:</b> erst ein Doppel eröffnet – davor geworfene Darts zählen nicht.</li>
+      <li><b>Master In:</b> Doppel oder Triple eröffnet.</li>
+      <li><b>Single Out:</b> beliebiger Dart auf genau 0.</li>
+      <li><b>Double Out:</b> der letzte Dart muss ein Doppel (oder Bull) sein. Rest 1 = überworfen.</li>
+      <li><b>Master Out:</b> letzter Dart Doppel oder Triple. Rest 1 = überworfen.</li>
+      <li>Überworfen: Punktestand fällt auf den Stand vor der Aufnahme zurück.</li>
+      <li>Bei Summen-Eingabe wird ein Finish nur gewertet, wenn es mit der gewählten Out-Regel möglich ist.</li>
+    </ul>
+    <button class="btn wide" data-close>Schließen</button>
+  </div>
+</div>
+
+<div class="overlay" id="winner">
+  <div class="sheet">
+    <div class="trophy">🏆</div>
+    <h2 id="winTitle">Gewonnen!</h2>
+    <table class="stats" id="winStats"></table>
+    <button class="btn primary wide" id="rematchBtn">Revanche</button>
+    <button class="btn wide ghost" id="newGameBtn">Neues Spiel</button>
+    <button class="btn wide ghost" id="winUndoBtn">↶ Letzten Wurf rückgängig</button>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script src="vendor/capacitor.js"></script>
+<script src="js/parser.js"></script>
+<script src="js/checkout.js"></script>
+<script src="js/engine.js"></script>
+<script src="js/speech.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
