@@ -184,7 +184,9 @@
     $('#resumeBtn').classList.toggle('hidden', !(load(LS_GAME) && !load(LS_GAME).state.finished));
     $('#voiceSupport').textContent = voice.supported
       ? (voice.native ? 'Native Spracherkennung aktiv (de-DE).' : 'Browser-Spracherkennung aktiv (de-DE). Beste Ergebnisse mit Chrome/Android oder Safari/iOS.')
-      : 'Dieser Browser unterstützt keine Spracherkennung – bitte die App oder Chrome/Safari nutzen. Eingabe per Tastenfeld geht immer.';
+      : (/iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent) && 'ontouchend' in document
+        ? 'Spracherkennung nicht verfügbar: Bitte in den iOS-Einstellungen „Siri“ bzw. „Diktierfunktion“ (Allgemein → Tastatur) einschalten und die Seite direkt in Safari öffnen. Eingabe per Tastenfeld geht immer.'
+        : 'Dieser Browser unterstützt keine Spracherkennung – bitte die App oder Chrome/Safari nutzen. Eingabe per Tastenfeld geht immer.');
   }
 
   function bindSetup() {

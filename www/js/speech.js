@@ -73,7 +73,7 @@
         rec.onerror = ev => {
           if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
             this.handsFree = false;
-            this.onError('Mikrofonzugriff verweigert');
+            this.onError(ev.error === 'service-not-allowed' ? 'Spracherkennung blockiert – auf iPhone/iPad „Siri“ bzw. „Diktierfunktion“ einschalten' : 'Mikrofonzugriff verweigert – bitte in den Browser-Einstellungen erlauben');
           } else if (ev.error !== 'no-speech' && ev.error !== 'aborted') {
             this.onError('Spracherkennung: ' + ev.error);
           }
