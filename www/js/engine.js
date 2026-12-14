@@ -27,9 +27,9 @@
   class Game {
     constructor(config, names) {
       this.state = {
-        config: Object.assign({ start: 501, inMode: 'single', outMode: 'double', legsToWin: 1 }, config),
-        players: names.map(n => ({
-          name: n, score: 0, isIn: false, legs: 0,
+        config: Object.assign({ type: 'x01', start: 501, inMode: 'single', outMode: 'double', legsToWin: 1 }, config),
+        players: names.map(pl => ({
+          name: typeof pl === 'string' ? pl : pl.name, ai: (pl && pl.ai) || null, score: 0, isIn: false, legs: 0,
           totalPoints: 0, totalDarts: 0, legDarts: 0, n180: 0, n140: 0, n100: 0, highFinish: 0,
           lastVisit: null,
         })),
@@ -47,6 +47,7 @@
     }
     toJSON() { return { state: this.state, history: this.history.slice(-60) }; }
 
+    get type() { return 'x01'; }
     get config() { return this.state.config; }
     get player() { return this.state.players[this.state.current]; }
 

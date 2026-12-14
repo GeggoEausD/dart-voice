@@ -1,12 +1,15 @@
 # Dart Voice 🎯🎙️
 
-X01-Darts-App (301 / 501 / 701) für **iOS und Android**. Die Ergebnisse trägst du per Sprache ein.
+Darts-App für **iOS und Android**: X01 (301/501/701) und Cricket, auch gegen den Computer. Die Ergebnisse trägst du per Sprache ein.
 Gebaut mit Capacitor 8: Web-Oberfläche in `www/`, native Projekte in `ios/` und `android/`.
 
 ## Funktionen
 - Spielmodi **301, 501, 701**
 - **Single In / Double In / Master In** und **Single Out / Double Out / Master Out**
-- 1–8 Spieler, Legs „First to N“, Statistik (3-Dart-Average, 180er, 140+, höchstes Finish)
+- **Cricket** (Standard und Cut Throat) mit Marks-Tafel und MPR-Statistik
+- **Computergegner** in 5 Stärken: Anfänger (Ø ≈ 25), Hobby (≈ 40), Vereinsspieler (≈ 55), Profi (≈ 80), Weltklasse (≈ 95).
+  Er wirft simuliert auf eine maßstabsgetreue Scheibe mit Streuung, spielt Checkout-Wege und Cricket-Taktik.
+- 1–8 Spieler (Menschen und Computer gemischt), Legs „First to N“, Statistik (3-Dart-Average, 180er, 140+, höchstes Finish)
 - **Spracheingabe** (Deutsch) mit nativer Spracherkennung (iOS Speech Framework / Android SpeechRecognizer)
   - Freihand-Modus: Das Mikrofon bleibt an, du musst das Handy nicht anfassen.
   - Sprachausgabe sagt Score und Rest an („Einhundertachtzig! Spieler 2, du brauchst 121“).
@@ -24,6 +27,7 @@ Gebaut mit Capacitor 8: Web-Oberfläche in `www/`, native Projekte in `ios/` und
 | Korrektur | „rückgängig“, „zurück“, „Korrektur“ |
 | Aufnahme beenden | „weiter“, „nächster“ |
 | Überworfen | „überworfen“, „Bust“ |
+| Cricket | Darts einzeln: „Triple 20, Doppel 19, daneben“ · eine Zahl allein = Single („zwanzig“ = S20) |
 
 Wenn du nur eine Zahl sagst, gilt sie als Summe der Aufnahme. Sagst du zwei oder drei Zahlen ohne Zusatz, zählt jede als Single-Dart.
 Bei Double/Master Out wertet die App eine Summe nur dann als Finish, wenn sie mit der Out-Regel überhaupt möglich ist.
@@ -55,6 +59,8 @@ Die Spracherkennung klappt dort in Chrome (Desktop/Android) und Safari. Am Handy
 ## Aufbau
 - `www/js/parser.js`: wandelt gesprochenen deutschen Text in Darts bzw. Punkte um (Zahlwörter wie „hunderteinundvierzig“)
 - `www/js/engine.js`: X01-Regeln (In/Out, Bust, Legs, Statistik, Undo)
+- `www/js/cricket.js`: Cricket-Regeln (Standard, Cut Throat)
+- `www/js/ai.js`: Computergegner (Wurf-Simulation und Taktik)
 - `www/js/checkout.js`: Finish-Wege
 - `www/js/speech.js`: Spracherkennung und Sprachausgabe (nativ über Capacitor-Plugins, im Browser über die Web Speech API)
 - `www/js/app.js`: Oberfläche
