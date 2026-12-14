@@ -186,3 +186,5 @@ h1 { margin: 0; font-size: 28px; letter-spacing: -.02em; }
 .cricket-mode .nums button.cr { box-shadow: inset 0 -3px 0 rgba(48,164,108,.5); }
 .cricket-mode .nums button:not(.cr):not(.miss) { display: none; }
 .cricket-mode .nums button { padding: 14px 0; }
+.voice-row { display: flex; gap: 8px; align-items: center; }
+.voice-row select { flex: 1; min-width: 0; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; color: var(--text); padding: 10px 8px; font: inherit; font-size: 15px; }

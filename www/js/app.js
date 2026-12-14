@@ -4,6 +4,7 @@
   const { CricketGame } = window.DartCricket;
   const AI = window.DartAI;
   const P = window.DartParser;
+  const Caller = window.DartCaller;
   const $ = s => document.querySelector(s);
   const $$ = s => Array.from(document.querySelectorAll(s));
 
@@ -14,6 +15,7 @@
     players: [{ name: 'Spieler 1', ai: null }, { name: 'Computer', ai: { level: 3 } }],
     type: 'x01', start: 501, inMode: 'single', outMode: 'double', variant: 'standard',
     legsToWin: 3, handsFree: true, tts: true, callRest: true,
+    callerLang: 'de', voice_de: '', voice_en: '', expressive: true,
   };
   let settings = Object.assign({}, defaults, load(LS_SETTINGS));
   // ältere Einstellungen: Spieler waren nur Namen
@@ -29,6 +31,7 @@
   function saveSettings() { save(LS_SETTINGS, settings); }
   function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 
+  const L = () => Caller.T[settings.callerLang] || Caller.T.de;
   const isCricket = () => game && game.type === 'cricket';
   const aiTurn = () => game && !game.state.finished && !!game.player.ai;
   const hasHuman = () => game && game.state.players.some(p => !p.ai);
@@ -82,7 +85,7 @@
       setTranscript(heard + ' → <b>Rückgängig</b>', 'ok');
       render(); persist();
       const p = game.player;
-      await voice.say('Korrigiert. ' + p.name + (isCricket() ? '' : ', ' + p.score));
+      await voice.say(L().undo(p.name, isCricket() ? null : p.score));
       scheduleAI();
       return;
     }
@@ -151,43 +154,25 @@
   async function afterAction(events) {
     render();
     persist();
-    const parts = [];
     for (const e of events) {
       if (e.type === 'error') { toast(e.msg); vibrate(80); }
       if (e.type === 'visit') {
-        if (e.cricket) {
-          if (!e.checkout) {
-            parts.push(e.marks === 0 ? 'Keine Marks' : e.marks + (e.marks === 1 ? ' Mark' : ' Marks') + (e.points ? ', ' + e.points + ' Punkte' : ''));
-            if (e.marks >= 5) toast(e.marks + ' Marks', 'big');
-          }
-        } else if (e.bust) {
-          toast('Überworfen' + (e.reason ? ' – ' + e.reason : ''), 'bust'); vibrate([60, 60, 60]);
-          parts.push('Überworfen');
-        } else if (!e.checkout) {
-          if (e.score >= 100) toast(String(e.score), 'big');
-          parts.push(e.score === 0 ? 'Kein Score' : e.score === 180 ? 'Einhundertachtzig!' : String(e.score));
-        }
+        if (e.cricket) { if (!e.checkout && e.marks >= 5) toast(e.marks + ' Marks', 'big'); }
+        else if (e.bust) { toast('Überworfen' + (e.reason ? ' – ' + e.reason : ''), 'bust'); vibrate([60, 60, 60]); }
+        else if (!e.checkout && e.score >= 100) toast(String(e.score), 'big');
       }
-      if (e.type === 'leg' && !events.some(x => x.type === 'match')) {
-        toast('Game Shot! Leg für ' + e.name, 'big');
-        parts.push('Game Shot! Leg für ' + e.name + '.');
-      }
-      if (e.type === 'match') {
-        parts.push('Game Shot, and the Match! ' + e.name + ' gewinnt.');
-        showWinner();
-      }
-      if (e.type === 'turn') {
-        const multi = game.state.players.length > 1;
+      if (e.type === 'leg' && !events.some(x => x.type === 'match')) toast('Game Shot! Leg für ' + e.name, 'big');
+      if (e.type === 'match') showWinner();
+      if (e.type === 'turn' && !isCricket()) {
         const p = game.state.players[e.player];
-        if (isCricket()) {
-          if (multi) parts.push(e.name);
-        } else if (settings.callRest) {
-          const finishable = p.isIn && window.DartCheckout.canFinish(e.remaining, game.config.outMode, 3);
-          parts.push((multi ? e.name + ', ' : '') + (finishable && !p.ai ? 'du brauchst ' : '') + e.remaining);
-        } else if (multi) parts.push(e.name);
+        e.ai = !!p.ai;
+        e.finishable = p.isIn && window.DartCheckout.canFinish(e.remaining, game.config.outMode, 3);
       }
     }
-    if (parts.length) await voice.say(parts.map(x => /[.!?]$/.test(x) ? x : x + '.').join(' '));
+    const parts = Caller.announce(events, {
+      lang: settings.callerLang, players: game.state.players.length, cricket: isCricket(), callRest: settings.callRest,
+    });
+    if (parts.length) await voice.say(parts);
     scheduleAI();
   }
 
@@ -307,6 +292,7 @@
     $('#optHandsFree').checked = settings.handsFree;
     $('#optTts').checked = settings.tts;
     $('#optCallRest').checked = settings.callRest;
+    $('#optExpressive').checked = settings.expressive;
     const saved = load(LS_GAME);
     $('#resumeBtn').classList.toggle('hidden', !(saved && saved.state && !saved.state.finished));
     $('#voiceSupport').textContent = voice.supported
@@ -342,14 +328,41 @@
       const key = seg.dataset.key;
       settings[key] = key === 'start' ? +b.dataset.v : b.dataset.v;
       saveSettings(); renderSetup();
+      if (key === 'callerLang') renderVoices();
     }));
     $('#legsMinus').onclick = () => { settings.legsToWin = Math.max(1, settings.legsToWin - 1); saveSettings(); renderSetup(); };
     $('#legsPlus').onclick = () => { settings.legsToWin = Math.min(11, settings.legsToWin + 1); saveSettings(); renderSetup(); };
     $('#optHandsFree').onchange = e => { settings.handsFree = e.target.checked; saveSettings(); };
     $('#optTts').onchange = e => { settings.tts = e.target.checked; saveSettings(); };
     $('#optCallRest').onchange = e => { settings.callRest = e.target.checked; saveSettings(); };
+    $('#optExpressive').onchange = e => { settings.expressive = e.target.checked; saveSettings(); };
+    $('#voiceSel').onchange = e => { settings['voice_' + settings.callerLang] = e.target.value; saveSettings(); };
+    $('#voiceTest').onclick = () => { applyVoiceSettings(); voice.ttsEnabled = true; voice.say(L().sample()); };
     $('#startBtn').onclick = startGame;
     $('#resumeBtn').onclick = () => { const g = load(LS_GAME); if (g) { game = gameFromJSON(g); enterGame(); } };
+  }
+
+  function applyVoiceSettings() {
+    voice.ttsEnabled = settings.tts;
+    voice.expressive = settings.expressive;
+    voice.voiceLang = settings.callerLang === 'en' ? 'en-GB' : 'de-DE';
+    voice.voiceId = settings['voice_' + settings.callerLang] || null;
+  }
+
+  async function renderVoices() {
+    const lang = settings.callerLang;
+    const sel = $('#voiceSel');
+    const list = await voice.listVoices(lang);
+    const cur = settings['voice_' + lang] || '';
+    sel.innerHTML = '<option value="">Automatisch (beste Stimme)</option>' +
+      list.map(v => '<option value="' + esc(v.id) + '"' + (v.id === cur ? ' selected' : '') + '>' + esc(v.name) + ' · ' + esc(v.lang) + '</option>').join('');
+    if (cur && !list.some(v => v.id === cur)) sel.value = '';
+    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && 'ontouchend' in document);
+    const good = list.some(v => /premium|erweitert|enhanced|neural|natural|google/i.test(v.name + ' ' + v.id));
+    $('#voiceHint').textContent = !list.length ? 'Keine passende Stimme gefunden – es wird die Standardstimme verwendet.'
+      : ios ? (good ? 'Tipp: Stimmen mit „Premium“ oder „Erweitert“ klingen am natürlichsten.'
+        : 'Tipp: Unter Einstellungen → Bedienungshilfen → Gesprochene Inhalte → Stimmen → ' + (lang === 'en' ? 'Englisch' : 'Deutsch') + ' eine „Premium“- oder „Erweitert“-Stimme laden (z. B. ' + (lang === 'en' ? 'Serena, Daniel' : 'Anna, Helena') + '). Danach die App neu öffnen.')
+      : (good ? 'Tipp: „Google“-, „Natural“- oder „Neural“-Stimmen klingen am natürlichsten.' : 'Tipp: In den Android-Einstellungen unter Sprachausgabe die „Sprachausgabe von Google“ und hochwertige Stimmen installieren.');
   }
 
   function startGame() {
@@ -362,7 +375,7 @@
   }
 
   async function enterGame() {
-    voice.ttsEnabled = settings.tts;
+    applyVoiceSettings();
     clearTimeout(aiTimer); aiTimer = null;
     $('#setup').classList.remove('active');
     $('#game').classList.add('active');
@@ -374,7 +387,7 @@
       ? 'Sag z. B. „Triple 20, Doppel 19, daneben“ oder „Bull“.'
       : 'Tippe aufs Mikrofon und sag z. B. „Triple 20, Doppel 16, Single 5“ oder „hundertvierzig“.', '');
     if (settings.handsFree && voice.supported && !voice.listening && hasHuman()) voice.run(true);
-    await voice.say((game.state.players.length > 1 ? p.name + ', ' : '') + 'Game on!');
+    await voice.say(L().gameOn(p.name, game.state.players.length > 1));
     scheduleAI();
   }
 
@@ -506,6 +519,7 @@
   bindSetup();
   bindGame();
   renderSetup();
+  renderVoices();
   $('#handsFreeBtn').classList.toggle('on', false);
   if (window.speechSynthesis) window.speechSynthesis.getVoices();
 })();

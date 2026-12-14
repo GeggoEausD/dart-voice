@@ -78,6 +78,17 @@
     <label class="toggle"><input type="checkbox" id="optHandsFree"><span></span>Freihand-Modus (Mikrofon bleibt an)</label>
     <label class="toggle"><input type="checkbox" id="optTts"><span></span>Sprachausgabe (Score ansagen)</label>
     <label class="toggle"><input type="checkbox" id="optCallRest"><span></span>Restpunkte ansagen</label>
+    <label class="toggle"><input type="checkbox" id="optExpressive"><span></span>Caller-Stil (Betonung &amp; Emotion)</label>
+    <h3>Ansagen</h3>
+    <div class="seg" data-key="callerLang">
+      <button data-v="de">Deutsch</button><button data-v="en">English (Caller)</button>
+    </div>
+    <h3>Stimme</h3>
+    <div class="voice-row">
+      <select id="voiceSel" aria-label="Stimme"></select>
+      <button id="voiceTest" class="btn ghost small" type="button">▶ Hörprobe</button>
+    </div>
+    <p class="hint" id="voiceHint"></p>
     <p class="hint" id="voiceSupport"></p>
   </div>
 
@@ -209,6 +220,7 @@
 <script src="js/engine.js"></script>
 <script src="js/cricket.js"></script>
 <script src="js/ai.js"></script>
+<script src="js/caller.js"></script>
 <script src="js/speech.js"></script>
 <script src="js/app.js"></script>
 </body>

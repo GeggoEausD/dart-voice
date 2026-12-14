@@ -171,7 +171,7 @@
       if (opts.checkout) {
         p.legs++;
         p.highFinish = Math.max(p.highFinish, v.startScore);
-        const legEvent = { type: 'leg', player: s.current, name: p.name, darts: p.legDarts, finish: v.startScore };
+        const legEvent = { type: 'leg', legNo: s.legNo, player: s.current, name: p.name, darts: p.legDarts, finish: v.startScore };
         events.push(legEvent);
         if (p.legs >= cfg.legsToWin) {
           s.finished = true; s.winner = s.current;

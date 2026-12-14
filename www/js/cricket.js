@@ -129,7 +129,7 @@
       const events = [{ type: 'visit', player: s.current, name: p.name, marks: v.marks, points: v.points, checkout: !!opts.checkout, cricket: true }];
       if (opts.checkout) {
         p.legs++;
-        events.push({ type: 'leg', player: s.current, name: p.name, darts: p.legDarts });
+        events.push({ type: 'leg', legNo: s.legNo, player: s.current, name: p.name, darts: p.legDarts });
         if (p.legs >= cfg.legsToWin) {
           s.finished = true; s.winner = s.current;
           events.push({ type: 'match', player: s.current, name: p.name });

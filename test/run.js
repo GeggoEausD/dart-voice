@@ -69,3 +69,15 @@ assert.ok(gc.state.finished, 'KI beendet Cricket');
 gx = new Game({ start: 301 }, [{ name: 'KI', ai: { level: 5 } }]); gx.total(180); gx.total(81);
 assert.deepStrictEqual(AI.chooseTarget(gx), { mult: 2, num: 20 });
 console.log('Cricket- und KI-Tests bestanden');
+
+// ---------- Caller ----------
+const Caller = require('../www/js/caller.js');
+const ann = (ev, ctx) => Caller.announce(ev, Object.assign({ lang: 'de', players: 2, cricket: false, callRest: true }, ctx));
+let a = ann([{ type: 'visit', score: 180 }, { type: 'turn', name: 'B', remaining: 40, finishable: true }]);
+assert.ok(a[1].pitch > a[0].pitch && a[1].pitch > 1.2, '180 wird betont');
+assert.ok(/du brauchst 40|noch 40/.test(a[2].text));
+a = ann([{ type: 'visit', checkout: true, score: 0 }, { type: 'leg', name: 'A', legNo: 2, finish: 121 }, { type: 'turn', name: 'B', remaining: 501 }]);
+assert.ok(a.some(p => /zweite Leg geht an A/.test(p.text)) && a.some(p => /121/.test(p.text)));
+a = ann([{ type: 'leg', name: 'A', legNo: 1, finish: 40 }, { type: 'match', name: 'A' }], { lang: 'en' });
+assert.ok(a.some(p => /and the match/.test(p.text)) && !a.some(p => /first leg/.test(p.text)));
+console.log('Caller-Tests bestanden');

@@ -23,6 +23,10 @@
       this.listening = false;
       this.speaking = false;
       this.ttsEnabled = true;
+      this.expressive = true;
+      this.voiceId = null;
+      this.voiceLang = null;
+      this.baseRate = 1.0;
       this._stopRequested = false;
       this.native = isNative;
       this.SR = isNative ? plugin('SpeechRecognition') : null;
@@ -147,34 +151,108 @@
       this.onState('idle');
     }
 
-    async say(text) {
-      if (!this.ttsEnabled || !text) return;
+    /**
+     * Spricht Text oder eine Liste von Teilen { text, rate, pitch, volume }.
+     * Tempo/Tonhöhe pro Teil ergeben die Betonung (z. B. bei einer 180).
+     */
+    async say(input) {
+      if (!this.ttsEnabled || !input) return;
+      const parts = (Array.isArray(input) ? input : [{ text: String(input) }]).filter(p => p && p.text);
+      if (!parts.length) return;
       const wasListening = this.listening;
       this.speaking = true;
       this._epoch = (this._epoch || 0) + 1;
       if (wasListening) { if (this._rec) try { this._rec.abort(); } catch (e) { /* egal */ } if (this._nativeStop) this._nativeStop(); }
       this.onState('speaking');
       try {
-        if (this.native && this.TTS) {
-          await this.TTS.speak({ text, lang: this.lang, rate: 1.05, pitch: 1.0, volume: 1.0, category: 'playback' });
-        } else if (root.speechSynthesis) {
-          await new Promise(res => {
-            const u = new SpeechSynthesisUtterance(text);
-            u.lang = this.lang; u.rate = 1.05;
-            const voices = root.speechSynthesis.getVoices().filter(v => v.lang && v.lang.startsWith('de'));
-            if (voices.length) u.voice = voices[0];
-            u.onend = u.onerror = () => res();
-            root.speechSynthesis.cancel();
-            root.speechSynthesis.speak(u);
-            setTimeout(res, 6000);
-          });
-        }
+        if (!this.native && root.speechSynthesis) root.speechSynthesis.cancel();
+        for (const p of parts) await this._speakPart(p);
       } catch (e) { /* Sprachausgabe optional */ }
       this.speaking = false;
       if (this.listening) this.onState('listening');
       else this.onState('idle');
     }
+
+    _params(p) {
+      const expr = this.expressive !== false;
+      const base = this.baseRate || 1.0;
+      return {
+        rate: Math.max(0.5, Math.min(1.6, (expr && p.rate ? p.rate : 1.0) * base)),
+        pitch: Math.max(0.6, Math.min(1.6, expr && p.pitch ? p.pitch : 1.0)),
+        volume: expr && p.volume ? p.volume : 1.0,
+      };
+    }
+
+    async _speakPart(p) {
+      const prm = this._params(p);
+      const lang = this.voiceLang || this.lang;
+      if (this.native && this.TTS) {
+        const opts = { text: p.text, lang, rate: prm.rate, pitch: prm.pitch, volume: prm.volume, category: 'playback' };
+        if (this.voiceId !== null && this.voiceId !== undefined && this.voiceId !== '') opts.voice = +this.voiceId;
+        await this.TTS.speak(opts);
+        return;
+      }
+      if (!root.speechSynthesis) return;
+      await new Promise(res => {
+        const u = new SpeechSynthesisUtterance(p.text);
+        u.lang = lang; u.rate = prm.rate; u.pitch = prm.pitch; u.volume = prm.volume;
+        const v = this._webVoice();
+        if (v) { try { u.voice = v; u.lang = v.lang; } catch (e) { /* Stimme nicht setzbar */ } }
+        let done = false;
+        const fin = () => { if (!done) { done = true; res(); } };
+        u.onend = u.onerror = fin;
+        root.speechSynthesis.speak(u);
+        setTimeout(fin, 2500 + p.text.length * 140);
+      });
+    }
+
+    _webVoice() {
+      const all = root.speechSynthesis ? root.speechSynthesis.getVoices() : [];
+      if (this.voiceId) {
+        const v = all.find(x => x.voiceURI === this.voiceId);
+        if (v) return v;
+      }
+      const lang = (this.voiceLang || this.lang).slice(0, 2);
+      return rankVoices(all.filter(x => x.lang && x.lang.toLowerCase().startsWith(lang)))[0] || null;
+    }
+
+    /** Verfügbare Stimmen für eine Sprache ('de' | 'en'), beste zuerst. */
+    async listVoices(lang) {
+      let list = [];
+      if (this.native && this.TTS) {
+        try {
+          const r = await this.TTS.getSupportedVoices();
+          list = (r.voices || []).map((v, i) => ({ id: String(i), name: v.name, lang: v.lang }));
+        } catch (e) { list = []; }
+      } else if (root.speechSynthesis) {
+        let all = root.speechSynthesis.getVoices();
+        if (!all.length) {
+          await new Promise(res => {
+            const t = setTimeout(res, 1500);
+            root.speechSynthesis.addEventListener('voiceschanged', () => { clearTimeout(t); res(); }, { once: true });
+          });
+          all = root.speechSynthesis.getVoices();
+        }
+        list = all.map(v => ({ id: v.voiceURI, name: v.name, lang: v.lang }));
+      }
+      list = list.filter(v => v.lang && v.lang.replace('_', '-').toLowerCase().startsWith(lang));
+      return rankVoices(list);
+    }
   }
+
+  // Hochwertige Stimmen nach vorn (Premium/Erweitert/Enhanced/Neural/Google)
+  function voiceScore(v) {
+    const n = (v.name || '') + ' ' + (v.id || v.voiceURI || '');
+    let s = 0;
+    if (/premium/i.test(n)) s += 40;
+    if (/erweitert|enhanced|neural|natural/i.test(n)) s += 30;
+    if (/google/i.test(n)) s += 15;
+    if (/siri/i.test(n)) s += 10;
+    if (/compact|eloquence|grandma|grandpa|rocko|shelley|flo|reed|sandy|eddy|bad news|bahh|bells|boing|bubbles|cellos|wobble|jester|organ|superstar|trinoids|whisper|zarvox|albert|fred|junior|kathy|ralph/i.test(n)) s -= 50;
+    if (/en-gb|en_gb/i.test(v.lang || '')) s += 5;
+    return s;
+  }
+  function rankVoices(list) { return list.slice().sort((a, b) => voiceScore(b) - voiceScore(a)); }
 
   async function keepAwake(on) {
     try {
