@@ -9,7 +9,11 @@ Gebaut mit Capacitor 8: Web-Oberfläche in `www/`, native Projekte in `ios/` und
 - **Cricket** (Standard und Cut Throat) mit Marks-Tafel und MPR-Statistik
 - **Computergegner** in 5 Stärken: Anfänger (Ø ≈ 25), Hobby (≈ 40), Vereinsspieler (≈ 55), Profi (≈ 80), Weltklasse (≈ 95).
   Er wirft simuliert auf eine maßstabsgetreue Scheibe mit Streuung, spielt Checkout-Wege und Cricket-Taktik.
-- 1–8 Spieler (Menschen und Computer gemischt), Legs „First to N“, Statistik (3-Dart-Average, 180er, 140+, höchstes Finish)
+- 1–8 Spieler (Menschen und Computer gemischt), **Sets und Legs** („First to N“)
+- Aufbau wie bekannte Zähl-Apps: Tab-Leiste (Spielen · Statistik · Einstellungen), Modus-Kacheln, Setup-Seite je Modus,
+  großes Zahlenfeld mit Schnell-Scores, Abfrage „Darts zum Checkout“ und „Darts aufs Doppel“
+- **Statistik**: 3-Dart-Average, First 9, Checkout-Quote, 180er/140+/100+/60+, High Finish, bestes Leg,
+  Spielverlauf mit Detailansicht und Average-Trend (gespeichert auf dem Gerät)
 - **Spracheingabe** (Deutsch) mit nativer Spracherkennung (iOS Speech Framework / Android SpeechRecognizer)
   - Freihand-Modus: Das Mikrofon bleibt an, du musst das Handy nicht anfassen.
   - Sprachausgabe sagt Score und Rest an („Einhundertachtzig! Spieler 2, du brauchst 121“).
@@ -63,4 +67,6 @@ Die Spracherkennung klappt dort in Chrome (Desktop/Android) und Safari. Am Handy
 - `www/js/ai.js`: Computergegner (Wurf-Simulation und Taktik)
 - `www/js/checkout.js`: Finish-Wege
 - `www/js/speech.js`: Spracherkennung und Sprachausgabe (nativ über Capacitor-Plugins, im Browser über die Web Speech API)
-- `www/js/app.js`: Oberfläche
+- `www/js/stats.js`: Match-Protokolle und Statistik-Auswertung
+- `www/js/caller.js`: Ansagen (Deutsch/Englisch)
+- `www/js/app.js`: Oberfläche (Navigation, Setup, Spiel, Statistik, Einstellungen)

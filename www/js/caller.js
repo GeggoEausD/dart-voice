@@ -45,6 +45,7 @@
         if (finish >= 100) p.push(part(pick(['Was für ein Finish – ' + finish + '!', finish + ' gecheckt!']), 'excited'));
         return p;
       },
+      setShot: (name, setNo) => [part('Game Shot…', 'build'), part('and the Set!', 'huge'), part('Das ' + (ORD_DE[setNo - 1] || setNo + '.') + ' Set geht an ' + name + '.', 'up')],
       matchShot: (name, finish) => {
         const p = [part('Game Shot…', 'build'), part('and the Match!', 'huge'), part(name + ' gewinnt!', 'excited')];
         if (finish >= 100) p.push(part('Mit ' + finish + ' ausgecheckt!', 'up'));
@@ -79,6 +80,7 @@
         if (finish >= 100) p.push(part('What a ' + finish + ' checkout!', 'excited'));
         return p;
       },
+      setShot: (name, setNo) => [part('Game shot…', 'build'), part('and the ' + (ORD_EN[setNo - 1] || setNo + 'th') + ' set!', 'huge'), part(name + '.', 'up')],
       matchShot: (name, finish) => {
         const p = [part('Game shot…', 'build'), part('and the match!', 'huge'), part(name + ' wins!', 'excited')];
         if (finish >= 100) p.push(part('With a ' + finish + ' checkout!', 'up'));
@@ -100,13 +102,15 @@
     const L = T[ctx.lang] || T.de;
     const out = [];
     const isMatch = events.some(e => e.type === 'match');
+    const isSet = events.some(e => e.type === 'set');
     for (const e of events) {
       if (e.type === 'visit') {
         if (e.cricket) { if (!e.checkout) out.push(...L.marks(e.marks, e.points)); }
         else if (e.bust) out.push(...L.bust());
         else if (!e.checkout) out.push(...(e.score === 180 ? L.s180() : e.score === 0 ? L.noScore() : L.score(e.score)));
       }
-      if (e.type === 'leg' && !isMatch) out.push(...L.legShot(e.name, e.legNo || 1, e.finish || 0));
+      if (e.type === 'leg' && !isMatch && !isSet) out.push(...L.legShot(e.name, e.legNo || 1, e.finish || 0));
+      if (e.type === 'set' && !isMatch) out.push(...L.setShot(e.name, e.setNo || 1));
       if (e.type === 'match') {
         const leg = events.find(x => x.type === 'leg');
         out.push(...L.matchShot(e.name, (leg && leg.finish) || 0));

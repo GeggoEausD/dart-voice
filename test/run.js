@@ -81,3 +81,60 @@ assert.ok(a.some(p => /zweite Leg geht an A/.test(p.text)) && a.some(p => /121/.
 a = ann([{ type: 'leg', name: 'A', legNo: 1, finish: 40 }, { type: 'match', name: 'A' }], { lang: 'en' });
 assert.ok(a.some(p => /and the match/.test(p.text)) && !a.some(p => /first leg/.test(p.text)));
 console.log('Caller-Tests bestanden');
+
+// ---------- Sets, First 9, Doppelquote ----------
+{
+  const g = new Game({ start: 101, legsToWin: 2, setsToWin: 2 }, ['A', 'B']);
+  const leg = winner => { // Spieler "winner" checkt 101 mit T20 S1 D20 aus
+    while (g.state.current !== winner) g.total(0);
+    g.dart(3, 20); g.dart(1, 1); g.dart(2, 20);
+  };
+  leg(0); assert.strictEqual(g.state.players[0].legs, 1);
+  leg(0); assert.strictEqual(g.state.players[0].sets, 1); assert.strictEqual(g.state.players[0].legs, 0); assert.strictEqual(g.state.setNo, 2);
+  leg(1); leg(0); leg(0);
+  assert.ok(g.state.finished); assert.strictEqual(g.state.winner, 0);
+  const A = g.state.players[0];
+  assert.strictEqual(A.legsTotal, 4); assert.strictEqual(A.bestLeg, 3); assert.strictEqual(A.checkouts, 4);
+  assert.strictEqual(A.dartsAtDouble, 4); // jeweils nur der letzte Dart war auf Rest 40
+}
+{
+  const g = new Game({ start: 501 }, ['A']);
+  g.total(100); g.total(60); g.total(41); g.total(26);
+  assert.strictEqual(g.state.players[0].first9Points, 201);
+  assert.strictEqual(g.state.players[0].first9Darts, 9);
+  // Summen-Eingabe: Rückfragen
+  const h = new Game({ start: 301 }, ['A']); h.total(180); h.total(81); // Rest 40
+  assert.deepStrictEqual(h.totalInfoNeeded(40), { checkout: [1, 2, 3], doubles: 3 });
+  assert.deepStrictEqual(h.totalInfoNeeded(0), { checkout: null, doubles: 3 });
+  h.total(0, { doubleDarts: 3 }); h.total(40, { checkoutDarts: 2, doubleDarts: 2 });
+  const p = h.state.players[0];
+  assert.strictEqual(p.dartsAtDouble, 5); assert.strictEqual(p.checkouts, 1); assert.strictEqual(p.legDarts, 11);
+  const k = new Game({ start: 501 }, ['A']);
+  assert.deepStrictEqual(k.totalInfoNeeded(100), { checkout: null, doubles: 0 });
+}
+console.log('Sets/Statistik-Tests bestanden');
+
+// ---------- Statistik-Auswertung ----------
+const Stats = require('../www/js/stats.js');
+{
+  const g1 = new Game({ start: 101 }, ['A', { name: 'KI', ai: { level: 3 } }]);
+  g1.total(60); g1.total(0); g1.total(41, { checkoutDarts: 2, doubleDarts: 1 });
+  const g2 = new Game({ start: 101 }, ['A', { name: 'KI', ai: { level: 3 } }]);
+  g2.total(0, {}); g2.dart(3, 20); g2.dart(1, 1); g2.dart(2, 20);
+  const hist = [Stats.matchRecord(g1, new Date(2026, 11, 1, 20, 5)), Stats.matchRecord(g2)];
+  assert.strictEqual(hist[0].date, '2026-12-01T20:05');
+  assert.strictEqual(hist[0].mode, '101 SI/DO · First to 1 Leg');
+  const agg = Stats.aggregate(hist, 'x01');
+  const A = agg.find(x => x.name === 'A');
+  assert.strictEqual(A.matches, 2); assert.strictEqual(A.wins, 1);
+  assert.strictEqual(A.checkoutPct, 100);
+  assert.strictEqual(agg[0].name, 'A'); // Menschen zuerst
+}
+console.log('Statistik-Auswertung bestanden');
+{
+  const g = new Game({ start: 301 }, ['A']); g.total(180);            // Rest 121
+  assert.deepStrictEqual(g.totalInfoNeeded(81), { checkout: null, doubles: 0 });
+  g.total(81); g.total(0, { doubleDarts: 3 }); g.total(20, { doubleDarts: 3 });  // Rest 40 -> 20
+  assert.deepStrictEqual(g.totalInfoNeeded(30), { checkout: null, doubles: 3 }); // Bust auf Rest 20
+}
+console.log('Doppel-Abfrage-Regel bestanden');

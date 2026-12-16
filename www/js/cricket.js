@@ -13,22 +13,24 @@
   'use strict';
 
   const TARGETS = [20, 19, 18, 17, 16, 15, 25];
+  const winLeg = (typeof module !== 'undefined' && module.exports) ? require('./engine.js').winLeg : root.DartEngine.winLeg;
 
   function emptyMarks() { const m = {}; TARGETS.forEach(t => { m[t] = 0; }); return m; }
 
   class CricketGame {
     constructor(config, players) {
       this.state = {
-        config: Object.assign({ type: 'cricket', variant: 'standard', legsToWin: 1 }, config),
+        config: Object.assign({ type: 'cricket', variant: 'standard', legsToWin: 1, setsToWin: 1 }, config),
         players: players.map(pl => {
           const p = typeof pl === 'string' ? { name: pl } : pl;
           return {
             name: p.name, ai: p.ai || null,
-            marks: emptyMarks(), points: 0, legs: 0,
+            marks: emptyMarks(), points: 0, legs: 0, sets: 0, legsTotal: 0,
             totalMarks: 0, totalDarts: 0, legDarts: 0, lastVisit: null,
+            n5: 0, n7: 0, n9: 0, bestLeg: 0,
           };
         }),
-        current: 0, legStarter: 0, legNo: 1, finished: false, winner: null, visit: null,
+        current: 0, legStarter: 0, legNo: 1, setNo: 1, legsPlayed: 0, finished: false, winner: null, visit: null,
       };
       this.history = [];
       this._resetLeg();
@@ -120,23 +122,18 @@
     bust() { return this.next(); }
 
     _endVisit(opts) {
-      const s = this.state, p = this.player, v = s.visit, cfg = s.config;
+      const s = this.state, p = this.player, v = s.visit;
       const dartsUsed = opts.checkout ? v.darts.length : 3;
       p.totalDarts += dartsUsed;
       p.legDarts += dartsUsed;
       p.totalMarks += v.marks;
+      if (v.marks >= 9) p.n9++; else if (v.marks >= 7) p.n7++; else if (v.marks >= 5) p.n5++;
       p.lastVisit = { marks: v.marks, points: v.points, darts: v.darts.slice() };
       const events = [{ type: 'visit', player: s.current, name: p.name, marks: v.marks, points: v.points, checkout: !!opts.checkout, cricket: true }];
       if (opts.checkout) {
-        p.legs++;
-        events.push({ type: 'leg', legNo: s.legNo, player: s.current, name: p.name, darts: p.legDarts });
-        if (p.legs >= cfg.legsToWin) {
-          s.finished = true; s.winner = s.current;
-          events.push({ type: 'match', player: s.current, name: p.name });
-          return events;
-        }
-        s.legNo++;
-        s.legStarter = (s.legStarter + 1) % s.players.length;
+        p.bestLeg = p.bestLeg ? Math.min(p.bestLeg, p.legDarts) : p.legDarts;
+        events.push({ type: 'leg', legNo: s.legNo, setNo: s.setNo, player: s.current, name: p.name, darts: p.legDarts });
+        if (winLeg(s, p, events)) return events;
         this._resetLeg();
         events.push({ type: 'turn', player: s.current, name: this.player.name, newLeg: true });
         return events;
