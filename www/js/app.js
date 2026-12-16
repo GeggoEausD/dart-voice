@@ -7,6 +7,8 @@
   const Caller = window.DartCaller;
   const Stats = window.DartStats;
   const Checkout = window.DartCheckout;
+  const T = window.DartTournament;
+  const Net = window.DartNet;
   const $ = s => document.querySelector(s);
   const $$ = s => Array.from(document.querySelectorAll(s));
 
@@ -33,6 +35,7 @@
   let pendingAsk = null;
   let statsType = 'x01';
   let statsPlayer = null;
+  let online = null; // laufendes Online-Match (Turnier)
 
   function load(k) { try { return JSON.parse(localStorage.getItem(k)) || null; } catch (e) { return null; } }
   function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* voll */ } }
@@ -44,6 +47,8 @@
   const isCricket = () => game && game.type === 'cricket';
   const aiTurn = () => game && !game.state.finished && !!game.player.ai;
   const hasHuman = () => game && game.state.players.some(p => !p.ai);
+  const myTurn = () => !online || (online.me >= 0 && game.state.current === online.me && !game.state.finished);
+  const notMyTurnMsg = () => (online && online.me < 0 ? 'Du schaust nur zu' : game.player.name + ' ist am Zug');
 
   function makeGame(config, players) {
     return config.type === 'cricket' ? new CricketGame(config, players) : new Game(config, players);
@@ -55,13 +60,14 @@
   // ================= Navigation =================
   function show(id) {
     $$('.screen').forEach(s => s.classList.toggle('active', s.id === id));
-    document.body.classList.toggle('no-tabs', id === 'setup' || id === 'game');
+    document.body.classList.toggle('no-tabs', ['setup', 'game', 'tcreate', 'tview'].includes(id));
     $$('.tabbar button').forEach(b => b.classList.toggle('active', b.dataset.tab === id));
     window.scrollTo(0, 0);
     if (id === 'home') renderHome();
     if (id === 'setup') renderSetup();
     if (id === 'stats') renderStats();
     if (id === 'settings') renderSettings();
+    window.DartOnline.onShow(id);
   }
 
   // ================= Voice =================
@@ -127,6 +133,7 @@
       return;
     }
     if (aiTurn()) { setTranscript(heard + ' – der Computer ist am Zug', 'err'); return; }
+    if (!myTurn()) { setTranscript(heard + ' – ' + esc(notMyTurnMsg()), 'err'); return; }
 
     let darts = r.darts, total = r.total;
     if (isCricket() && total !== null) {
@@ -148,15 +155,15 @@
       const startPlayer = game.state.current, startLeg = game.state.legsPlayed;
       const done = [];
       for (const d of darts) {
-        events = events.concat(game.dart(d.mult, d.num));
+        events = events.concat(act({ t: 'dart', m: d.mult, n: d.num }));
         done.push(P.dartLabel(d));
         if (game.state.current !== startPlayer || game.state.legsPlayed !== startLeg || game.state.finished) break;
       }
       label = done.join(' · ');
     }
     const ended = events.some(e => e.type === 'visit');
-    if (cmds.includes('bust') && !ended && !isCricket()) { events = events.concat(game.bust()); label += (label ? ' · ' : '') + 'Überworfen'; }
-    else if ((cmds.includes('next') || cmds.includes('bust')) && !ended) { events = events.concat(game.next()); label += (label ? ' · ' : '') + 'Weiter'; }
+    if (cmds.includes('bust') && !ended && !isCricket()) { events = events.concat(act({ t: 'bust' })); label += (label ? ' · ' : '') + 'Überworfen'; }
+    else if ((cmds.includes('next') || cmds.includes('bust')) && !ended) { events = events.concat(act({ t: 'next' })); label += (label ? ' · ' : '') + 'Weiter'; }
     const err = events.find(e => e.type === 'error');
     setTranscript(heard + (err ? ' – ' + esc(err.msg) : ' → <b>' + esc(label) + '</b>'), err ? 'err' : 'ok');
     await afterAction(events);
@@ -193,6 +200,7 @@
 
   async function submitTotal(score) {
     if (!game || aiTurn()) return;
+    if (!myTurn()) { toast(notMyTurnMsg()); return; }
     if (score > 180 || P.IMPOSSIBLE_TOTALS.has(score)) { toast(score + ' ist nicht möglich'); return; }
     if (game.state.visit.darts.length) { toast('Aufnahme läuft bereits mit Einzel-Darts'); return; }
     const info = {};
@@ -220,12 +228,13 @@
         info.doubleDarts = d;
       }
     }
-    if (!game || aiTurn()) return;
-    await afterAction(game.total(score, info));
+    if (!game || aiTurn() || !myTurn()) return;
+    await afterAction(act({ t: 'total', s: score, i: info }));
   }
 
   /** Rückgängig – gegen den Computer bis zum letzten eigenen Wurf. */
   function undo() {
+    if (online) return undoOnline();
     clearTimeout(aiTimer); aiTimer = null;
     if (game.state.finished && game.state.savedId) removeHistory(game.state.savedId);
     const ev = game.undo();
@@ -233,6 +242,140 @@
     if (hasHuman()) while (game.player.ai && game.canUndo()) game.undo();
     closeOverlays();
     return ev;
+  }
+
+
+  // ================= Online-Match (Turnier) =================
+  /** Jede Eingabe läuft hierüber: lokal anwenden und im Online-Match ins gemeinsame Protokoll schreiben. */
+  function act(a) {
+    if (!myTurn()) return [{ type: 'error', msg: notMyTurnMsg() }];
+    const ev = T.applyAction(game, a);
+    if (online && !ev.some(e => e.type === 'error')) pushAction(a);
+    return ev;
+  }
+  const normLog = raw => (!raw ? [] : Array.isArray(raw) ? raw.filter(Boolean) : Object.keys(raw).sort((x, y) => x - y).map(k => raw[k]));
+
+  function pushAction(a) {
+    const o = online;
+    a.k = Math.random().toString(36).slice(2, 10);
+    a.by = o.uid;
+    if (a.i && !Object.keys(a.i).length) delete a.i;
+    const expected = o.log.length;
+    o.log.push(a);
+    Net.backend.transaction(o.path + '/log', cur => {
+      if (cur == null) return expected === 0 ? [a] : null;
+      const arr = normLog(cur);
+      if (arr.length !== expected) return undefined;
+      return arr.concat([a]);
+    }).then(r => {
+      if (!r.committed && online === o) { toast('Eingabe kollidiert – Stand wird neu geladen'); resync(); }
+    }).catch(e => { if (online === o) { toast(Net.errorText(e)); resync(); } });
+  }
+  function resync() {
+    const o = online;
+    if (o) Net.backend.get(o.path + '/log').then(l => { if (online === o) onLog(l, true); }).catch(() => {});
+  }
+  function canUndoOnline() {
+    const last = online.log[online.log.length - 1];
+    return online.me >= 0 && !game.state.finished && !!last && last.by === online.uid;
+  }
+  function undoOnline() {
+    const o = online;
+    if (o.me < 0) return [{ type: 'error', msg: 'Du schaust nur zu' }];
+    if (game.state.finished) return [{ type: 'error', msg: 'Das Match ist beendet' }];
+    if (!canUndoOnline()) return [{ type: 'error', msg: 'Nur deine eigene letzte Eingabe kann zurückgenommen werden' }];
+    if (pendingAsk) answerAsk(null);
+    const last = o.log.pop();
+    game = T.replay(o.config, o.names, o.log);
+    Net.backend.transaction(o.path + '/log', cur => {
+      const arr = normLog(cur);
+      if (!arr.length || arr[arr.length - 1].k !== last.k) return undefined;
+      return arr.slice(0, -1);
+    }).then(r => { if (!r.committed && online === o) resync(); }).catch(() => resync());
+    closeOverlays();
+    return [{ type: 'undo' }];
+  }
+
+  function onLog(raw, force) {
+    const o = online;
+    if (!o) return;
+    const log = normLog(raw);
+    const mine = o.log;
+    const prefix = mine.length <= log.length && mine.every((a, i) => log[i] && log[i].k === a.k);
+    if (!o.loaded || force || !prefix) {
+      const first = !o.loaded;
+      const wasUndo = !first && log.length < mine.length && log.every((a, i) => a.k === mine[i].k);
+      o.log = log.slice();
+      o.loaded = true;
+      if (pendingAsk && !first) answerAsk(null);
+      game = T.replay(o.config, o.names, o.log);
+      render();
+      const p = game.player;
+      if (game.state.finished) {
+        if (o.me >= 0) reportResult();
+        if (first || !$('#result').classList.contains('open')) showResult(Stats.matchRecord(game), 'end');
+      } else if (first) {
+        voice.say(log.length ? [{ text: p.name + (isCricket() ? '' : ', ' + p.score) + '.' }] : L().gameOn(p.name, true));
+      } else if (wasUndo) {
+        toast('Korrigiert');
+        voice.say(L().undo(p.name, isCricket() ? null : p.score));
+      }
+      return;
+    }
+    const fresh = log.slice(mine.length);
+    if (!fresh.length) return;
+    let ev = [];
+    fresh.forEach(a => { ev = ev.concat(T.applyAction(game, a)); o.log.push(a); });
+    const thrower = fresh[0].by !== o.uid;
+    if (thrower) {
+      const f = fresh[fresh.length - 1];
+      setTranscript(esc(o.names[o.uids.indexOf(f.by)] || '') + ': <b>' + (f.t === 'total' ? f.s + ' Punkte' : f.t === 'dart' ? P.dartLabel({ mult: f.m, num: f.n }) : f.t === 'bust' ? 'Überworfen' : 'Weiter') + '</b>', 'ok');
+    }
+    afterAction(ev);
+  }
+
+  function reportResult() {
+    const o = online;
+    if (!o || o.me < 0 || !game.state.finished) return;
+    const res = Object.assign(T.resultFromGame(game), { by: o.uid });
+    Net.backend.transaction('t/' + o.code + '/results/' + o.mid, cur => (cur ? undefined : res)).catch(e => toast(Net.errorText(e)));
+  }
+
+  function playMatch(o) {
+    stopOnline();
+    clearTimeout(aiTimer); aiTimer = null;
+    if (pendingAsk) answerAsk(null);
+    const b = Net.backend;
+    online = {
+      code: o.code, mid: o.mid, path: 't/' + o.code + '/games/' + o.mid, config: o.config, names: o.names, uids: o.uids,
+      me: o.me, uid: b.uid, round: o.title.split(' · ').pop(), log: [], loaded: false, here: {}, subs: [],
+    };
+    game = T.replay(o.config, o.names, []);
+    applyVoiceSettings();
+    inputMode = isCricket() ? 'darts' : settings.inputMode;
+    totalBuf = ''; $('#totalDisplay').textContent = '0';
+    show('game');
+    closeOverlays();
+    render();
+    window.DartVoice.keepAwake(true);
+    setTranscript(o.me < 0 ? 'Live: ' + esc(o.names.join(' gegen ')) : 'Online-Match gegen ' + esc(o.names[1 - o.me]) + '. Sag oder tippe deinen Score, wenn du dran bist.', '');
+    const on = online;
+    on.subs.push(b.on(on.path + '/log', v => { if (online === on) onLog(v); }));
+    on.subs.push(b.on(on.path + '/here', v => { if (online === on) { on.here = v || {}; render(); } }));
+    on.subs.push(b.on('t/' + o.code + '/results/' + o.mid, v => {
+      if (online !== on || !v || !v.manual || !game || game.state.finished) return;
+      toast(v.manual ? 'Das Match wurde vom Host gewertet' : 'Das Match ist beendet', 'big');
+      leaveGame();
+    }));
+    if (o.me >= 0) {
+      on.subs.push(b.presence(on.path + '/here/' + on.uid));
+      if (settings.handsFree && voice.supported && !voice.listening) voice.run(true);
+    }
+  }
+  function stopOnline() {
+    if (!online) return;
+    online.subs.forEach(f => { try { f(); } catch (e) { /* egal */ } });
+    online = null;
   }
 
   // ================= Computergegner =================
@@ -281,10 +424,14 @@
 
   function finishMatch() {
     const rec = Stats.matchRecord(game);
-    const h = history();
-    h.unshift(rec);
-    save(LS_HISTORY, h.slice(0, 300));
-    game.state.savedId = rec.id;
+    if (online) rec.mode += ' · Online';
+    if (!online || online.me >= 0) {
+      const h = history();
+      h.unshift(rec);
+      save(LS_HISTORY, h.slice(0, 300));
+      game.state.savedId = rec.id;
+    }
+    if (online) reportResult();
     showResult(rec, 'end');
   }
   function removeHistory(id) { save(LS_HISTORY, history().filter(m => m.id !== id)); }
@@ -297,6 +444,7 @@
     $('#gameTitle').innerHTML = isCricket()
       ? '<b>Cricket</b> · ' + (cfg.variant === 'cutthroat' ? 'Cut Throat' : 'Standard') + '<br>' + fmt
       : '<b>' + cfg.start + '</b> · ' + MODE_NAMES[cfg.inMode] + ' In · ' + MODE_NAMES[cfg.outMode] + ' Out<br>' + fmt;
+    if (online) $('#gameTitle').innerHTML = $('#gameTitle').innerHTML.replace('<br>', '<br><span class="online-tag">Online</span> ' + esc(online.round) + ' · ');
     if (isCricket()) renderCricketBoard(); else renderX01Board();
 
     const v = s.visit;
@@ -318,9 +466,15 @@
     } else if (!p.isIn) info = (p.ai ? esc(p.name) + ' wirft … · ' : '') + 'Noch nicht eröffnet – ' + MODE_NAMES[cfg.inMode] + ' In nötig';
     else if (p.ai) info = esc(p.name) + ' wirft …';
     else if (v.darts.length) info = 'Aufnahme: ' + (v.startScore - p.score);
+    if (online && !s.finished && !myTurn()) {
+      const opp = online.uids[s.current];
+      const away = online.me >= 0 && !(online.here && online.here[opp]);
+      info = (online.me < 0 ? '<span class="live-tag">Live</span> ' + esc(p.name) + ' wirft …' : 'Warte auf ' + esc(p.name) + ' …' + (away ? ' (noch nicht im Spiel)' : '')) +
+        (v.darts.length && !isCricket() ? ' · Aufnahme: ' + (v.startScore - p.score) : '');
+    }
     $('#visitInfo').innerHTML = info;
 
-    $('#undoBtn').disabled = !game.canUndo();
+    $('#undoBtn').disabled = online ? !canUndoOnline() : !game.canUndo();
     $('#mTts').textContent = 'Sprachausgabe: ' + (voice.ttsEnabled ? 'an' : 'aus');
     $('#mBust').classList.toggle('hidden', isCricket());
     const mode = isCricket() ? 'darts' : inputMode;
@@ -328,7 +482,7 @@
     $$('#inputSeg button').forEach(b => b.classList.toggle('active', b.dataset.input === mode));
     $('#padTotal').classList.toggle('hidden', mode !== 'total');
     $('#padDarts').classList.toggle('hidden', mode !== 'darts');
-    $('.pad').classList.toggle('locked', aiTurn() || s.finished);
+    $('.pad').classList.toggle('locked', aiTurn() || s.finished || !myTurn());
     document.body.classList.toggle('cricket-mode', isCricket());
     $('#handsFreeBtn').classList.toggle('on', settings.handsFree);
   }
@@ -382,7 +536,7 @@
     board.innerHTML = '<table class="cboard">' + head + rows + '</table>';
   }
 
-  function persist() { if (game) save(LS_GAME, game.toJSON()); }
+  function persist() { if (game && !online) save(LS_GAME, game.toJSON()); }
 
   // ================= Ergebnis / Match-Statistik =================
   const ROWS_X01 = [
@@ -433,6 +587,9 @@
     $('#resMode').textContent = rec.mode + (mode === 'history' ? ' · ' + d[0].split('-').reverse().join('.') + ' ' + d[1] : '');
     $('#resTable').innerHTML = statTable(rec);
     $('#resButtons').classList.toggle('hidden', mode !== 'end');
+    $('#rematchBtn').classList.toggle('hidden', !!online);
+    $('#winUndoBtn').classList.toggle('hidden', !!online);
+    $('#homeBtn').textContent = online ? 'Zum Turnier' : 'Zur Startseite';
     $('#resClose').classList.toggle('hidden', mode === 'end');
     openOverlay('result');
   }
@@ -501,7 +658,7 @@
   const isAutoName = n => /^Computer( \(.*\))?$/.test(n) || /^Spieler \d+$/.test(n);
 
   function bindSetup() {
-    $$('.tile').forEach(t => t.onclick = () => { settings.type = t.dataset.mode; saveSettings(); show('setup'); });
+    $$('.tile[data-mode]').forEach(t => t.onclick = () => { settings.type = t.dataset.mode; saveSettings(); show('setup'); });
     $('#setupBack').onclick = () => show('home');
     $('#quickStart').onclick = startGame;
     $('#resumeCard').onclick = () => { const g = load(LS_GAME); if (g) { game = gameFromJSON(g); enterGame(true); } };
@@ -571,6 +728,7 @@
     if (voice.listening) { voice.handsFree = false; voice.stop(); }
     window.DartVoice.keepAwake(false);
     closeOverlays();
+    if (online) { stopOnline(); game = null; window.DartOnline.back(); return; }
     show('home');
   }
 
@@ -675,6 +833,7 @@
   // ================= Eingabefelder im Spiel =================
   function blockedByAI() {
     if (aiTurn()) { toast('Der Computer ist am Zug'); return true; }
+    if (!myTurn()) { toast(notMyTurnMsg()); return true; }
     return false;
   }
 
@@ -690,7 +849,7 @@
       const num = +b.dataset.num;
       let m = num === 0 ? 1 : mult;
       if (num === 25 && m === 3) m = 2;
-      const ev = game.dart(m, num);
+      const ev = act({ t: 'dart', m, n: num });
       setMult(1);
       setTranscript('Eingabe: <b>' + P.dartLabel({ mult: m, num }) + '</b>', 'ok');
       afterAction(ev);
@@ -757,16 +916,18 @@
     $('#undoBtn').onclick = () => { setTranscript('Rückgängig', 'ok'); afterAction(undo()); };
     $('#menuBtn').onclick = () => openOverlay('menu');
     $('#liveStatsBtn').onclick = () => { if (game) showResult(Stats.matchRecord(game), game.state.finished ? 'end' : 'live'); };
-    $('#mBust').onclick = () => { closeOverlays(); if (!blockedByAI()) afterAction(game.bust()); };
-    $('#mNext').onclick = () => { closeOverlays(); if (!blockedByAI()) afterAction(game.next()); };
+    $('#mBust').onclick = () => { closeOverlays(); if (!blockedByAI()) afterAction(act({ t: 'bust' })); };
+    $('#mNext').onclick = () => { closeOverlays(); if (!blockedByAI()) afterAction(act({ t: 'next' })); };
     $('#mTts').onclick = () => { settings.tts = !voice.ttsEnabled; saveSettings(); applyVoiceSettings(); render(); };
-    $('#mQuit').onclick = () => { if (confirm('Spiel verlassen? Der Spielstand bleibt gespeichert und kann fortgesetzt werden.')) leaveGame(); };
+    $('#mQuit').onclick = () => {
+      if (confirm(online ? 'Match verlassen? Du kannst über das Turnier jederzeit weiterspielen.' : 'Spiel verlassen? Der Spielstand bleibt gespeichert und kann fortgesetzt werden.')) leaveGame();
+    };
     $('#rematchBtn').onclick = () => {
       const s = game.state;
       game = makeGame(Object.assign({}, s.config), s.players.map(p => ({ name: p.name, ai: p.ai })));
       enterGame(false);
     };
-    $('#homeBtn').onclick = () => { localStorage.removeItem(LS_GAME); game = null; leaveGame(); };
+    $('#homeBtn').onclick = () => { if (!online) { localStorage.removeItem(LS_GAME); game = null; } leaveGame(); };
     $('#winUndoBtn').onclick = () => { afterAction(undo()); };
     $('#askOpts').addEventListener('click', e => { const b = e.target.closest('button'); if (b && !b.disabled) answerAsk(+b.dataset.v); });
     $('#askCancel').onclick = () => answerAsk(null);
@@ -787,12 +948,14 @@
           else if ($$('.overlay.open').length) closeOverlays();
           else if ($('#game').classList.contains('active')) openOverlay('menu');
           else if ($('#setup').classList.contains('active')) show('home');
+          else if ($('#tview').classList.contains('active') || $('#tcreate').classList.contains('active')) show('online');
         });
       } catch (e) { /* App-Plugin optional */ }
     }
   }
 
   // ================= Start =================
+  window.DartOnline.init({ show, ask, toast, esc, playMatch });
   buildPad();
   bindSetup();
   bindStats();

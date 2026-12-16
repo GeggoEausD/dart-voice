@@ -21,6 +21,19 @@ Gebaut mit Capacitor 8: Web-Oberfläche in `www/`, native Projekte in `ios/` und
 - Tastenfeld als Alternative (Einzel-Darts oder Summe)
 - Der Spielstand wird automatisch gespeichert, das Display bleibt während des Spiels an.
 
+- **Online-Turniere** (wie bei vernetzten Dartsystemen): Turnier erstellen, Code oder Link teilen, K.-o.-System
+  (zufällige Auslosung, Freilose) oder Liga (Jeder gegen jeden, Tabelle). Jeder spielt an seinem eigenen Handy,
+  Eingaben und Ansagen des Gegners kommen live an, laufende Matches kann man als Zuschauer verfolgen.
+
+## Online-Turniere einrichten (einmalig)
+Die Online-Funktion nutzt Firebase (kostenloser Spark-Tarif) – Realtime Database und anonyme Anmeldung, kein eigener Server.
+1. Auf https://console.firebase.google.com ein Projekt anlegen (Google Analytics kann aus bleiben).
+2. **Authentication** → Jetzt starten → Anbieter **Anonym** aktivieren.
+3. **Realtime Database** → Datenbank erstellen → Standort *europe-west1* → im gesperrten Modus starten.
+   Unter **Regeln** den Inhalt von [`firebase-rules.json`](firebase-rules.json) einfügen und veröffentlichen.
+4. Projekteinstellungen → Allgemein → „Meine Apps“ → Web-App (`</>`) hinzufügen → den angezeigten `firebaseConfig`-Block
+   in [`www/js/firebase-config.js`](www/js/firebase-config.js) eintragen (die Werte sind öffentlich, geschützt wird über die Regeln).
+
 ## Sprachbefehle
 | Was | Beispiele |
 |---|---|
@@ -69,4 +82,6 @@ Die Spracherkennung klappt dort in Chrome (Desktop/Android) und Safari. Am Handy
 - `www/js/speech.js`: Spracherkennung und Sprachausgabe (nativ über Capacitor-Plugins, im Browser über die Web Speech API)
 - `www/js/stats.js`: Match-Protokolle und Statistik-Auswertung
 - `www/js/caller.js`: Ansagen (Deutsch/Englisch)
+- `www/js/tournament.js`: Turnier-Logik (K.-o.-Baum, Liga, Tabelle, Spiel aus dem Eingabeprotokoll)
+- `www/js/net.js`, `www/js/online.js`: Firebase-Anbindung und Online-Oberfläche
 - `www/js/app.js`: Oberfläche (Navigation, Setup, Spiel, Statistik, Einstellungen)

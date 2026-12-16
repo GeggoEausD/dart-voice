@@ -138,3 +138,63 @@ console.log('Statistik-Auswertung bestanden');
   assert.deepStrictEqual(g.totalInfoNeeded(30), { checkout: null, doubles: 3 }); // Bust auf Rest 20
 }
 console.log('Doppel-Abfrage-Regel bestanden');
+
+// ---------- Online-Turnier ----------
+const T = require('../www/js/tournament.js');
+{
+  assert.deepStrictEqual(T.seedPositions(8), [1, 8, 4, 5, 2, 7, 3, 6]);
+  assert.ok(T.validCode(T.makeCode())); assert.strictEqual(T.normCode(' ab-cd ef9 '), 'ABCDEF');
+  // 5 Spieler -> 8er-Baum, 3 Freilose an die Setzplätze 1-3
+  const order = ['u1', 'u2', 'u3', 'u4', 'u5'];
+  let v = T.view({ format: 'ko', order, results: {} });
+  assert.strictEqual(v.rounds.length, 3);
+  assert.deepStrictEqual(v.rounds.map(r => r.name), ['Viertelfinale', 'Halbfinale', 'Finale']);
+  const r1 = v.rounds[0].matches;
+  assert.strictEqual(r1.filter(m => m.status === 'bye').length, 3);
+  assert.strictEqual(r1.filter(m => m.status === 'ready').length, 1);  // 4 gegen 5
+  assert.deepStrictEqual([r1[1].a, r1[1].b], ['u4', 'u5']);
+  assert.strictEqual(v.rounds[1].matches[0].a, 'u1');                  // Freilos rückt vor
+  assert.strictEqual(v.rounds[1].matches[0].status, 'waiting');
+  assert.strictEqual(T.nextMatchFor(v, 'u2').id, 'r2m2');               // u2 gegen u3 im Halbfinale (beide per Freilos)
+  const res = { r1m2: { w: 1, legs: [1, 3] } };
+  v = T.view({ format: 'ko', order, results: res });
+  assert.strictEqual(v.rounds[1].matches[0].b, 'u5');
+  assert.strictEqual(v.rounds[1].matches[0].status, 'ready');
+  Object.assign(res, { r2m1: { w: 0, legs: [3, 0] }, r2m2: { w: 1, legs: [2, 3] } });
+  v = T.view({ format: 'ko', order, results: res });
+  assert.deepStrictEqual([v.rounds[2].matches[0].a, v.rounds[2].matches[0].b], ['u1', 'u3']);
+  assert.strictEqual(v.champion, undefined);
+  res.r3m1 = { w: 1, legs: [1, 3] };
+  assert.strictEqual(T.view({ format: 'ko', order, results: res }).champion, 'u3');
+  // 2 Spieler: direkt Finale
+  assert.deepStrictEqual(T.view({ format: 'ko', order: ['a', 'b'], results: {} }).rounds.map(r => r.name), ['Finale']);
+}
+{
+  const order = ['a', 'b', 'c', 'd', 'e'];
+  const rounds = T.leagueSchedule(order, {});
+  const all = [].concat(...rounds.map(r => r.matches));
+  assert.strictEqual(rounds.length, 5); assert.strictEqual(all.length, 10);
+  const pairs = new Set(all.map(m => [m.a, m.b].sort().join('-')));
+  assert.strictEqual(pairs.size, 10);                                     // jede Paarung genau einmal
+  rounds.forEach(r => { const u = r.matches.flatMap(m => [m.a, m.b]); assert.strictEqual(new Set(u).size, u.length); });
+  const results = {};
+  all.forEach(m => { results[m.id] = { w: [m.a, m.b].indexOf([m.a, m.b].sort()[0]), legs: [m.a < m.b ? 2 : 1, m.a < m.b ? 1 : 2], avg: [50, 40] }; });
+  const v = T.view({ format: 'league', order, results });
+  assert.strictEqual(v.table[0].uid, 'a'); assert.strictEqual(v.table[0].points, 8);
+  assert.strictEqual(v.table[4].uid, 'e'); assert.strictEqual(v.champion, 'a');
+}
+{
+  // Spiel aus Protokoll wieder aufbauen – identisch zur direkten Eingabe
+  const cfg = { type: 'x01', start: 101, inMode: 'single', outMode: 'double', legsToWin: 2, setsToWin: 1 };
+  const log = [{ t: 'total', s: 60 }, { t: 'total', s: 45 }, { t: 'dart', m: 3, n: 7 }, { t: 'dart', m: 2, n: 10 }];
+  const g = T.replay(cfg, ['A', 'B'], log);
+  assert.strictEqual(g.state.players[0].legs, 1);
+  assert.strictEqual(g.state.current, 1);                               // B wirft das zweite Leg an
+  const live = T.liveScore(g);
+  assert.deepStrictEqual(live.legs, [1, 0]); assert.deepStrictEqual(live.rest, [101, 101]);
+  const g2 = T.replay(cfg, ['A', 'B'], log.concat([{ t: 'total', s: 100 }, { t: 'total', s: 60 }, { t: 'total', s: 1 }, { t: 'total', s: 41, i: { checkoutDarts: 3, doubleDarts: 1 } }]));
+  assert.ok(g2.state.finished);
+  const r = T.resultFromGame(g2);
+  assert.strictEqual(r.w, 0); assert.deepStrictEqual(r.legs, [2, 0]);
+}
+console.log('Turnier-Tests bestanden');

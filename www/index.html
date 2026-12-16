@@ -224,11 +224,109 @@
   </div>
 </section>
 
+<!-- ============ ONLINE ============ -->
+<section id="online" class="screen tabbed">
+  <header class="top"><h1>Online</h1><span class="net-dot" id="netDot" title="Verbindung"></span></header>
+  <div class="content">
+    <div id="netSetup" class="hidden">
+      <div class="group"><div class="empty">
+        <b>Online-Turniere sind noch nicht freigeschaltet.</b><br>
+        Der Online-Server (Firebase) muss einmalig eingerichtet werden. Danach könnt ihr hier Turniere erstellen und von überall gegeneinander spielen.
+      </div></div>
+    </div>
+    <div id="netBox">
+      <h2 class="sec">Dein Spielername</h2>
+      <div class="group"><div class="row"><input id="onName" class="txt" maxlength="20" autocomplete="nickname" placeholder="Name für Online-Spiele"></div></div>
+      <div class="tiles online-tiles">
+        <button class="tile" id="tNew">
+          <span class="tile-ic trophy"><svg viewBox="0 0 24 24"><path d="M8 4h8v5a4 4 0 0 1-8 0V4zM8 6H4.5a2.5 3 0 0 0 4 4M16 6h3.5a2.5 3 0 0 1-4 4M12 13v4M8 20h8M9.5 17h5" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+          <span class="tile-t">Turnier erstellen</span>
+          <span class="tile-s">K.-o. oder Liga · Code teilen</span>
+        </button>
+        <div class="tile join-tile">
+          <span class="tile-ic join"><svg viewBox="0 0 24 24"><path d="M10 17l5-5-5-5M15 12H3M14 4h5a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+          <span class="tile-t">Beitreten</span>
+          <input id="joinCode" class="txt code-in" maxlength="7" placeholder="CODE" autocapitalize="characters" autocomplete="off" spellcheck="false">
+          <button class="btn primary small" id="joinBtn">Beitreten</button>
+        </div>
+      </div>
+      <h2 class="sec">Meine Turniere</h2>
+      <div class="group" id="tList"></div>
+      <p class="hint">Jeder spielt an seinem eigenen Handy. Wer am Zug ist, sagt oder tippt seinen Score ein; der Gegner sieht und hört alles live.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ TURNIER ERSTELLEN ============ -->
+<section id="tcreate" class="screen">
+  <header class="top">
+    <button class="icon-btn" data-back="online" aria-label="Zurück">
+      <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <h1 class="center">Neues Turnier</h1>
+    <span class="icon-btn"></span>
+  </header>
+  <div class="content">
+    <h2 class="sec">Name</h2>
+    <div class="group"><div class="row"><input id="tName" class="txt" maxlength="40" placeholder="z. B. Freitagsturnier"></div></div>
+    <h2 class="sec">Format</h2>
+    <div class="seg" data-tkey="format">
+      <button data-v="ko">K.-o.-System</button><button data-v="league">Liga (Jeder gegen jeden)</button>
+    </div>
+    <p class="hint" id="tFormatHint"></p>
+    <h2 class="sec">Spiel</h2>
+    <div class="seg" data-tkey="type">
+      <button data-v="x01">X01</button><button data-v="cricket">Cricket</button>
+    </div>
+    <div id="tX01">
+      <h2 class="sec">Startpunkte</h2>
+      <div class="seg" data-tkey="start"><button data-v="301">301</button><button data-v="501">501</button><button data-v="701">701</button></div>
+      <h2 class="sec">Check-In</h2>
+      <div class="seg" data-tkey="inMode"><button data-v="single">Single In</button><button data-v="double">Double In</button><button data-v="master">Master In</button></div>
+      <h2 class="sec">Check-Out</h2>
+      <div class="seg" data-tkey="outMode"><button data-v="single">Single Out</button><button data-v="double">Double Out</button><button data-v="master">Master Out</button></div>
+    </div>
+    <div id="tCricket" class="hidden">
+      <h2 class="sec">Variante</h2>
+      <div class="seg" data-tkey="variant"><button data-v="standard">Standard</button><button data-v="cutthroat">Cut Throat</button></div>
+    </div>
+    <h2 class="sec">Pro Match</h2>
+    <div class="group">
+      <div class="row">
+        <span class="row-l">Legs<small id="tLegsHint"></small></span>
+        <span class="stepper"><button data-tstep="-1" aria-label="weniger Legs">−</button><b id="tLegsVal">3</b><button data-tstep="1" aria-label="mehr Legs">+</button></span>
+      </div>
+    </div>
+  </div>
+  <div class="bottom-cta">
+    <button id="tCreateBtn" class="btn primary wide big">Turnier erstellen</button>
+  </div>
+</section>
+
+<!-- ============ TURNIER ============ -->
+<section id="tview" class="screen">
+  <header class="top">
+    <button class="icon-btn" data-back="online" aria-label="Zurück">
+      <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <h1 class="center" id="tTitle">Turnier</h1>
+    <button class="icon-btn" id="tShare" aria-label="Einladen">
+      <svg viewBox="0 0 24 24"><path d="M12 3v12M7 8l5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+  </header>
+  <div class="content" id="tBody"></div>
+  <div class="bottom-cta hidden" id="tCta"></div>
+</section>
+
 <!-- ============ TAB-LEISTE ============ -->
 <nav class="tabbar" id="tabbar">
   <button data-tab="home" class="active">
     <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/></svg>
     <span>Spielen</span>
+  </button>
+  <button data-tab="online">
+    <svg viewBox="0 0 24 24"><path d="M8 4h8v5a4 4 0 0 1-8 0V4zM8 6H4.5a2.5 3 0 0 0 4 4M16 6h3.5a2.5 3 0 0 1-4 4M12 13v4M8 20h8M9.5 17h5" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <span>Online</span>
   </button>
   <button data-tab="stats">
     <svg viewBox="0 0 24 24"><path d="M5 20V10M12 20V4M19 20v-7" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
@@ -332,6 +430,10 @@
 <script src="js/caller.js"></script>
 <script src="js/stats.js"></script>
 <script src="js/speech.js"></script>
+<script src="js/tournament.js"></script>
+<script src="js/firebase-config.js"></script>
+<script src="js/net.js"></script>
+<script src="js/online.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>
