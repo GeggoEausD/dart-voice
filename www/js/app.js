@@ -36,6 +36,7 @@
   let statsType = 'x01';
   let statsPlayer = null;
   let online = null; // laufendes Online-Match (Turnier)
+  let voiceErr = false;
 
   function load(k) { try { return JSON.parse(localStorage.getItem(k)) || null; } catch (e) { return null; } }
   function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* voll */ } }
@@ -76,7 +77,7 @@
     onResult: handleSpeech,
     onPartial: t => setTranscript('„' + esc(t) + '“', ''),
     onState: setMicState,
-    onError: msg => { setTranscript(esc(msg), 'err'); toast(msg); },
+    onError: msg => { voiceErr = true; setTranscript(esc(msg), 'err'); toast(msg); },
   });
 
   /** Wann ist eine Spracheingabe vollständig? Bestimmt, wie lange nach dem Sprechen gewartet wird. */
@@ -103,7 +104,8 @@
     m.classList.toggle('listening', st === 'listening');
     m.classList.toggle('speaking', st === 'speaking');
     $('#handsFreeBtn').classList.toggle('on', settings.handsFree);
-    if (st === 'listening' && !$('#transcript').classList.contains('ok') && !$('#transcript').classList.contains('err')) {
+    if (st === 'listening' && voiceErr) { voiceErr = false; setTranscript('Ich höre zu …', ''); }
+    else if (st === 'listening' && !$('#transcript').classList.contains('ok') && !$('#transcript').classList.contains('err')) {
       setTranscript('Ich höre zu …', '');
     }
   }

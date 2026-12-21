@@ -70,8 +70,32 @@
       });
     }
 
+    /** Erkennung beenden und warten, bis der Browser das Mikrofon wirklich freigegeben hat. */
+    _close(rec) {
+      if (!rec) return this._closing || Promise.resolve();
+      const p = new Promise(res => {
+        rec.__released = res;
+        setTimeout(res, 1200);                    // falls kein onend kommt
+        try { rec.abort(); } catch (e) { res(); }
+      });
+      this._closing = p;
+      p.then(() => { if (this._closing === p) this._closing = null; });
+      return p;
+    }
+
     _startWebRec() {
-      if (!this._webActive || this._rec) return;
+      if (!this._webActive || this._rec || this._startPending) return;
+      const later = (wait, ms) => {
+        this._startPending = true;
+        const go = () => { this._startPending = false; this._startWebRec(); };
+        if (wait) wait.then(go); else setTimeout(go, ms);
+      };
+      // Neues Mikro erst, wenn das alte frei ist – sonst meldet Safari „audio-capture“
+      if (this._closing) return later(this._closing);
+      // Kurz nach einer Ansage hält iOS die Audio-Sitzung noch fest
+      const since = Date.now() - (this._spokeAt || 0);
+      if (since < 400) return later(null, 400 - since);
+      if (this._retryAt && Date.now() < this._retryAt) return later(null, this._retryAt - Date.now());
       const rec = new this.WebSR();
       rec.lang = this.lang;
       rec.interimResults = true;
@@ -84,7 +108,7 @@
       this._seen = [];            // pro Ergebnis-Index: bereits verbrauchte Wörter
       this._pending = null;
       const started = Date.now();
-      const ready = () => { if (this._rec === rec && !this._ready) { this._ready = true; if (this._waiter) this.onState('listening'); } };
+      const ready = () => { if (this._rec === rec && !this._ready) { this._ready = true; this._capFails = 0; if (this._waiter) this.onState('listening'); } };
       rec.onstart = ready;
       rec.onaudiostart = ready;
       rec.onresult = ev => { if (this._rec === rec) { ready(); this._fails = 0; this._lastEvent = Date.now(); this._onWebResult(ev); } };
@@ -97,10 +121,14 @@
         } else if (ev.error === 'network') {
           this.onError('Spracherkennung braucht eine Internetverbindung');
         } else if (ev.error === 'audio-capture') {
-          this.onError('Mikrofon nicht verfügbar');
+          // meist nur kurz belegt (vorherige Erkennung/Ansage) -> leise mit Pause erneut versuchen
+          this._capFails = (this._capFails || 0) + 1;
+          this._retryAt = Date.now() + Math.min(3000, 400 * this._capFails);
+          if (this._capFails === 5) this.onError('Mikrofon ist belegt – andere Apps mit Mikrofon (Anruf, Sprachmemo, Siri) schließen');
         }
       };
       rec.onend = () => {
+        if (rec.__released) rec.__released();
         if (this._rec !== rec) return;
         this._rec = null;
         this._ready = false;
@@ -114,7 +142,7 @@
         if (this._waiter) this.onState('starting');
         setTimeout(() => this._startWebRec(), quick ? Math.min(1500, 120 * this._fails) : 0);
       };
-      try { rec.start(); } catch (e) { this._rec = null; }   // Wächter startet erneut
+      try { rec.start(); } catch (e) { this._rec = null; this._retryAt = Date.now() + 500; }   // Wächter startet erneut
     }
 
     /** Neue (noch nicht verbrauchte) Wörter aus allen Ergebnissen; iOS liefert teils kumulierte Texte. */
@@ -198,8 +226,8 @@
       this._watchTimer = setInterval(() => {
         if (!this._webActive || this.native) return;
         const now = Date.now();
-        if (!this._rec) { if (now - (this._lastStart || 0) > 3000) this._startWebRec(); return; }
-        const stale = !this._ready ? now - this._lastStart > 2500 : now - this._lastEvent > 25000 && !this._pending;
+        if (!this._rec) { if (!this._startPending && !this._closing && now - (this._lastStart || 0) > 3000) this._startWebRec(); return; }
+        const stale = !this._ready ? now - this._lastStart > 5000 : now - this._lastEvent > 45000 && !this._pending;
         if (stale) this.restart();
       }, 1000);
     }
@@ -210,10 +238,10 @@
       const rec = this._rec;
       this._rec = null;
       this._ready = false;
-      if (rec) { try { rec.abort(); } catch (e) { /* egal */ } }
       if (this._pending) this._commit();
+      this._close(rec);
       if (this._waiter) this.onState('starting');
-      setTimeout(() => this._startWebRec(), 150);
+      this._startWebRec();                        // wartet selbst, bis das Mikro frei ist
     }
 
     /** Erkennung anhalten (z. B. während der Ansage, damit das Mikro sie nicht mithört). */
@@ -225,7 +253,7 @@
       const rec = this._rec;
       this._rec = null;
       this._ready = false;
-      if (rec) { try { rec.abort(); } catch (e) { /* egal */ } }
+      this._close(rec);
       this._resolve(null);
     }
 
@@ -345,6 +373,7 @@
       } catch (e) { /* Sprachausgabe optional */ }
       finally {
         if (token === this._sayToken) {
+          this._spokeAt = Date.now();
           this.speaking = false;
           if (this.listening) this.onState(this.native || this._ready ? 'listening' : 'starting');
           else this.onState('idle');
