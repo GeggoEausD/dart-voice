@@ -973,6 +973,13 @@
     }
   }
 
+  // Rückkehr in die App: Spracherkennung frisch starten (Safari beendet sie im Hintergrund oft still)
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    if (voice.speaking) voice._abortSpeech();
+    if (voice.listening) voice.restart();
+  });
+
   // ================= Start =================
   window.DartOnline.init({ show, ask, toast, esc, playMatch });
   buildPad();

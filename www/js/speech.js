@@ -79,13 +79,16 @@
       rec.maxAlternatives = 3;
       this._rec = rec;
       this._ready = false;
+      this._lastStart = this._lastEvent = Date.now();
+      this._watch();
       this._seen = [];            // pro Ergebnis-Index: bereits verbrauchte Wörter
       this._pending = null;
       const started = Date.now();
       const ready = () => { if (this._rec === rec && !this._ready) { this._ready = true; if (this._waiter) this.onState('listening'); } };
       rec.onstart = ready;
       rec.onaudiostart = ready;
-      rec.onresult = ev => { if (this._rec === rec) { ready(); this._fails = 0; this._onWebResult(ev); } };
+      rec.onresult = ev => { if (this._rec === rec) { ready(); this._fails = 0; this._lastEvent = Date.now(); this._onWebResult(ev); } };
+      rec.onsoundstart = rec.onspeechstart = () => { if (this._rec === rec) this._lastEvent = Date.now(); };
       rec.onerror = ev => {
         if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
           this._fatal = true;
@@ -111,7 +114,7 @@
         if (this._waiter) this.onState('starting');
         setTimeout(() => this._startWebRec(), quick ? Math.min(1500, 120 * this._fails) : 0);
       };
-      try { rec.start(); } catch (e) { this._rec = null; setTimeout(() => this._startWebRec(), 300); }
+      try { rec.start(); } catch (e) { this._rec = null; }   // Wächter startet erneut
     }
 
     /** Neue (noch nicht verbrauchte) Wörter aus allen Ergebnissen; iOS liefert teils kumulierte Texte. */
@@ -183,9 +186,40 @@
       if (w) w(v);
     }
 
+    _abortSpeech() {
+      this._sayToken = (this._sayToken || 0) + 1;
+      this.speaking = false;
+      try { if (root.speechSynthesis) { root.speechSynthesis.cancel(); root.speechSynthesis.resume(); } } catch (e) { /* egal */ }
+    }
+
+    /** Wächter: Erkennung, die nicht startet oder stumm geworden ist, neu starten. */
+    _watch() {
+      clearInterval(this._watchTimer);
+      this._watchTimer = setInterval(() => {
+        if (!this._webActive || this.native) return;
+        const now = Date.now();
+        if (!this._rec) { if (now - (this._lastStart || 0) > 3000) this._startWebRec(); return; }
+        const stale = !this._ready ? now - this._lastStart > 2500 : now - this._lastEvent > 25000 && !this._pending;
+        if (stale) this.restart();
+      }, 1000);
+    }
+
+    /** Erkennung neu aufsetzen (z. B. nach Rückkehr in die App). */
+    restart() {
+      if (this.native || !this._webActive) return;
+      const rec = this._rec;
+      this._rec = null;
+      this._ready = false;
+      if (rec) { try { rec.abort(); } catch (e) { /* egal */ } }
+      if (this._pending) this._commit();
+      if (this._waiter) this.onState('starting');
+      setTimeout(() => this._startWebRec(), 150);
+    }
+
     /** Erkennung anhalten (z. B. während der Ansage, damit das Mikro sie nicht mithört). */
     _stopWeb() {
       this._webActive = false;
+      clearInterval(this._watchTimer);
       clearTimeout(this._commitTimer);
       this._pending = null;
       const rec = this._rec;
@@ -238,26 +272,46 @@
 
     /** Schleife für Freihand-Modus bzw. Einzelaufnahme */
     async run(handsFree) {
-      if (this.listening) { this.handsFree = false; this.stop(); return; }
+      if (this.listening) {
+        this.handsFree = false;
+        this.stop();
+        // Notbremse: Endet die Schleife nicht von selbst, wird sie verworfen
+        const id = this._runId;
+        setTimeout(() => {
+          if (this.listening && this._runId === id) { this._runId++; this._stopWeb(); this.listening = false; this.onState('idle'); }
+        }, 1200);
+        return;
+      }
       this.handsFree = handsFree;
       if (!(await this.ensurePermission())) return;
       this._stopRequested = false;
       this.listening = true;
-      do {
-        while (this.speaking) await sleep(60);
-        if (this._stopRequested) break;
-        this.onState(this.native || this._ready ? 'listening' : 'starting');
-        const epoch = this._epoch;
-        const alts = await this.listenOnce();
-        if (alts && alts.length && !this._stopRequested && epoch === this._epoch) {
-          this.onState('processing');
-          await this.onResult(alts);
+      const runId = this._runId = (this._runId || 0) + 1;
+      try {
+        do {
+          // Ansage läuft: warten (mit Notausgang, falls die Sprachausgabe hängt)
+          const t0 = Date.now();
+          while (this.speaking && Date.now() - t0 < 15000) await sleep(60);
+          if (this.speaking) this._abortSpeech();
+          if (this._stopRequested || runId !== this._runId) break;
+          this.onState(this.native || this._ready ? 'listening' : 'starting');
+          const epoch = this._epoch;
+          let alts = null;
+          try { alts = await this.listenOnce(); } catch (e) { console.warn('Zuhören', e); await sleep(300); }
+          if (alts && alts.length && !this._stopRequested && epoch === this._epoch) {
+            this.onState('processing');
+            // Fehler bei der Verarbeitung dürfen die Schleife nie beenden – sonst „hängt“ das Mikro
+            try { await this.onResult(alts); } catch (e) { console.warn('Verarbeitung', e); }
+          }
+          if (this.handsFree && this.native) await sleep(300);
+        } while (this.handsFree && !this._stopRequested && runId === this._runId);
+      } finally {
+        if (runId === this._runId) {
+          this._stopWeb();
+          this.listening = false;
+          this.onState('idle');
         }
-        if (this.handsFree && this.native) await sleep(300);
-      } while (this.handsFree && !this._stopRequested);
-      this._stopWeb();
-      this.listening = false;
-      this.onState('idle');
+      }
     }
 
     /**
@@ -277,17 +331,25 @@
         else parts.push(Object.assign({}, p));
       }
       const wasListening = this.listening;
+      const token = this._sayToken = (this._sayToken || 0) + 1;   // neuere Ansage ersetzt eine laufende
       this.speaking = true;
       this._epoch = (this._epoch || 0) + 1;
       if (wasListening) { this._stopWeb(); if (this._nativeStop) this._nativeStop(); }
       this.onState('speaking');
       try {
-        if (!this.native && root.speechSynthesis) root.speechSynthesis.cancel();
-        for (const p of parts) await this._speakPart(p);
+        if (!this.native && root.speechSynthesis) { root.speechSynthesis.cancel(); try { root.speechSynthesis.resume(); } catch (e) { /* egal */ } }
+        for (const p of parts) {
+          if (token !== this._sayToken) return;
+          await this._speakPart(p);
+        }
       } catch (e) { /* Sprachausgabe optional */ }
-      this.speaking = false;
-      if (this.listening) this.onState('listening');
-      else this.onState('idle');
+      finally {
+        if (token === this._sayToken) {
+          this.speaking = false;
+          if (this.listening) this.onState(this.native || this._ready ? 'listening' : 'starting');
+          else this.onState('idle');
+        }
+      }
     }
 
     _params(p) {
@@ -306,7 +368,8 @@
       if (this.native && this.TTS) {
         const opts = { text: p.text, lang, rate: prm.rate, pitch: prm.pitch, volume: prm.volume, category: 'playback' };
         if (this.voiceId !== null && this.voiceId !== undefined && this.voiceId !== '') opts.voice = +this.voiceId;
-        await this.TTS.speak(opts);
+        // Zeitlimit: hängt die native Sprachausgabe, geht es trotzdem weiter
+        await Promise.race([this.TTS.speak(opts).catch(() => {}), sleep(1500 + p.text.length * 110)]);
         return;
       }
       if (!root.speechSynthesis) return;
@@ -315,11 +378,20 @@
         u.lang = lang; u.rate = prm.rate; u.pitch = prm.pitch; u.volume = prm.volume;
         const v = this._webVoice();
         if (v) { try { u.voice = v; u.lang = v.lang; } catch (e) { /* Stimme nicht setzbar */ } }
-        let done = false;
-        const fin = () => { if (!done) { done = true; res(); } };
+        let done = false, started = false;
+        const timers = [];
+        const fin = () => { if (!done) { done = true; timers.forEach(clearTimeout); res(); } };
+        u.onstart = () => { started = true; this._ttsStuck = 0; };
         u.onend = u.onerror = fin;
         root.speechSynthesis.speak(u);
-        setTimeout(fin, 2500 + p.text.length * 140);
+        // iOS: Sprachausgabe startet manchmal nicht (bleibt „hängen“) -> nach kurzer Zeit abbrechen
+        timers.push(setTimeout(() => {
+          if (started || done) return;
+          this._ttsStuck = (this._ttsStuck || 0) + 1;
+          try { root.speechSynthesis.cancel(); root.speechSynthesis.resume(); } catch (e) { /* egal */ }
+          fin();
+        }, 1600));
+        timers.push(setTimeout(fin, 1500 + p.text.length * 110 / prm.rate));
       });
     }
 
@@ -371,16 +443,27 @@
   }
   function rankVoices(list) { return list.slice().sort((a, b) => voiceScore(b) - voiceScore(a)); }
 
+  let wantAwake = false;
   async function keepAwake(on) {
+    wantAwake = on;
     try {
       if (isNative) {
         const KA = plugin('KeepAwake');
         if (KA) await (on ? KA.keepAwake() : KA.allowSleep());
       } else if (navigator.wakeLock) {
-        if (on && !root._wakeLock) root._wakeLock = await navigator.wakeLock.request('screen');
+        if (on && (!root._wakeLock || root._wakeLock.released)) {
+          root._wakeLock = await navigator.wakeLock.request('screen');
+        }
         if (!on && root._wakeLock) { await root._wakeLock.release(); root._wakeLock = null; }
       }
     } catch (e) { /* optional */ }
+  }
+
+  // Nach Rückkehr in die App (Sperrbildschirm, App-Wechsel): Bildschirmsperre-Schutz erneuern
+  if (root.document) {
+    root.document.addEventListener('visibilitychange', () => {
+      if (root.document.visibilityState === 'visible' && wantAwake) keepAwake(true);
+    });
   }
 
   root.DartVoice = { Voice, keepAwake, isNative };
