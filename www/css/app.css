@@ -193,6 +193,7 @@ body.no-tabs .tabbar { display: none; }
 .mic .pulse { position: absolute; inset: -4px; border-radius: 50%; border: 3px solid var(--red); opacity: 0; }
 .mic.listening .pulse { animation: pulse 1.3s infinite; }
 .mic.listening { background: var(--red-d); }
+.mic.starting { opacity: .6; }
 .mic.speaking { background: var(--blue); box-shadow: 0 4px 18px rgba(62,142,247,.35); }
 .mic.speaking .pulse { border-color: var(--blue); }
 @keyframes pulse { 0% { transform: scale(1); opacity: .9; } 100% { transform: scale(1.5); opacity: 0; } }

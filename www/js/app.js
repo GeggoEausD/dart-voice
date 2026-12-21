@@ -79,8 +79,27 @@
     onError: msg => { setTranscript(esc(msg), 'err'); toast(msg); },
   });
 
+  /** Wann ist eine Spracheingabe vollständig? Bestimmt, wie lange nach dem Sprechen gewartet wird. */
+  voice.judge = text => {
+    if (pendingAsk) {
+      const n = askNumber(text);
+      return n !== null && pendingAsk.values.includes(n) ? { delay: 250 } : { delay: 900 };
+    }
+    if (!P.tokenize(text).length) return { ignore: true };          // nur Füllwörter
+    const r = P.parse(text);
+    if (!r.ok) return { delay: 1000 };
+    if (r.commands.length && !r.darts.length && r.total === null) return { delay: 250 };
+    if (r.total !== null) {
+      const n = P.normalize(text);
+      return { delay: /hundert$/.test(n) || /(^| )(100|1|ein|eins)$/.test(n) ? 900 : 450 };      // „hundert…“ geht evtl. weiter
+    }
+    if (r.darts.length >= 3 || r.commands.length) return { delay: 300 };
+    return { delay: 800 };                                          // evtl. folgen weitere Darts
+  };
+
   function setMicState(st) {
     const m = $('#micBtn');
+    m.classList.toggle('starting', st === 'starting');
     m.classList.toggle('listening', st === 'listening');
     m.classList.toggle('speaking', st === 'speaking');
     $('#handsFreeBtn').classList.toggle('on', settings.handsFree);

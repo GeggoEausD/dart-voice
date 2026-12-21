@@ -53,39 +53,146 @@
       return this.native ? this._listenNative() : this._listenWeb();
     }
 
+    /*
+     * Browser (Safari/Chrome): EINE durchgehende Erkennung (continuous) statt Neustart pro Eingabe.
+     * Neustarts kosten auf dem iPhone jedes Mal ~1 s, in der Zeit gesprochene Worte gehen verloren.
+     * Wir schneiden die Eingaben selbst: Sobald der Zwischenstand eine vollständige Eingabe ist
+     * (judge → kurze Wartezeit), wird sofort übernommen – ohne auf das Ende-Signal des Browsers zu warten.
+     */
     _listenWeb() {
+      if (!this.WebSR) { this.onError('Dieser Browser unterstützt keine Spracherkennung'); return Promise.resolve(null); }
       return new Promise(resolve => {
-        if (!this.WebSR) { this.onError('Dieser Browser unterstützt keine Spracherkennung'); return resolve(null); }
-        const rec = new this.WebSR();
-        rec.lang = this.lang;
-        rec.interimResults = true;
-        rec.maxAlternatives = 5;
-        rec.continuous = false;
-        let finalAlts = null, lastInterim = null, done = false;
-        const finish = () => { if (done) return; done = true; this._rec = null; resolve(finalAlts || (lastInterim ? [lastInterim] : null)); };
-        rec.onresult = ev => {
-          for (let i = ev.resultIndex; i < ev.results.length; i++) {
-            const r = ev.results[i];
-            if (r.isFinal) {
-              finalAlts = Array.from(r).map(a => a.transcript);
-            } else {
-              lastInterim = r[0].transcript;
-              this.onPartial(lastInterim);
-            }
-          }
-        };
-        rec.onerror = ev => {
-          if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
-            this.handsFree = false;
-            this.onError(ev.error === 'service-not-allowed' ? 'Spracherkennung blockiert – auf iPhone/iPad „Siri“ bzw. „Diktierfunktion“ einschalten' : 'Mikrofonzugriff verweigert – bitte in den Browser-Einstellungen erlauben');
-          } else if (ev.error !== 'no-speech' && ev.error !== 'aborted') {
-            this.onError('Spracherkennung: ' + ev.error);
-          }
-        };
-        rec.onend = finish;
-        this._rec = rec;
-        try { rec.start(); } catch (e) { finish(); }
+        this._waiter = resolve;
+        this._webActive = true;
+        if (!this._rec) this._startWebRec();
+        else if (this._ready) this.onState('listening');
+        if (this._pending) this._schedule(this._pending);
       });
+    }
+
+    _startWebRec() {
+      if (!this._webActive || this._rec) return;
+      const rec = new this.WebSR();
+      rec.lang = this.lang;
+      rec.interimResults = true;
+      rec.continuous = true;
+      rec.maxAlternatives = 3;
+      this._rec = rec;
+      this._ready = false;
+      this._seen = [];            // pro Ergebnis-Index: bereits verbrauchte Wörter
+      this._pending = null;
+      const started = Date.now();
+      const ready = () => { if (this._rec === rec && !this._ready) { this._ready = true; if (this._waiter) this.onState('listening'); } };
+      rec.onstart = ready;
+      rec.onaudiostart = ready;
+      rec.onresult = ev => { if (this._rec === rec) { ready(); this._fails = 0; this._onWebResult(ev); } };
+      rec.onerror = ev => {
+        if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+          this._fatal = true;
+          this.handsFree = false;
+          this.onError(ev.error === 'service-not-allowed' ? 'Spracherkennung blockiert – auf iPhone/iPad „Siri“ bzw. „Diktierfunktion“ einschalten' : 'Mikrofonzugriff verweigert – bitte in den Browser-Einstellungen erlauben');
+        } else if (ev.error === 'network') {
+          this.onError('Spracherkennung braucht eine Internetverbindung');
+        } else if (ev.error === 'audio-capture') {
+          this.onError('Mikrofon nicht verfügbar');
+        }
+      };
+      rec.onend = () => {
+        if (this._rec !== rec) return;
+        this._rec = null;
+        this._ready = false;
+        if (this._pending) this._commit();            // Rest noch übernehmen
+        if (this._fatal) { this._fatal = false; this._webActive = false; this._resolve(null); return; }
+        if (!this._webActive) return;
+        // Safari beendet die Erkennung gelegentlich von selbst -> sofort neu starten
+        const quick = Date.now() - started < 1500;
+        this._fails = quick ? (this._fails || 0) + 1 : 0;
+        if (this._fails > 6) { this._webActive = false; this.onError('Spracherkennung startet nicht – bitte Mikro erneut antippen'); this._resolve(null); return; }
+        if (this._waiter) this.onState('starting');
+        setTimeout(() => this._startWebRec(), quick ? Math.min(1500, 120 * this._fails) : 0);
+      };
+      try { rec.start(); } catch (e) { this._rec = null; setTimeout(() => this._startWebRec(), 300); }
+    }
+
+    /** Neue (noch nicht verbrauchte) Wörter aus allen Ergebnissen; iOS liefert teils kumulierte Texte. */
+    _onWebResult(ev) {
+      const res = ev.results;
+      const words = t => String(t || '').trim().split(/\s+/).filter(Boolean);
+      let head = [], last = -1, allFinal = true;
+      for (let i = 0; i < res.length; i++) {
+        const w = words(res[i][0] && res[i][0].transcript);
+        const fresh = w.slice(this._seen[i] || 0);
+        if (fresh.length) { head = head.concat(fresh); last = i; }
+        if (!res[i].isFinal) allFinal = false;
+      }
+      if (last < 0) return;
+      const text = head.join(' ');
+      // Alternativen: letzte Ergebniszeile durch die anderen Hypothesen ersetzen
+      const alts = [text];
+      const lastWords = words(res[last][0].transcript).slice(this._seen[last] || 0).length;
+      const prefix = head.slice(0, head.length - lastWords).join(' ');
+      for (let k = 1; k < res[last].length; k++) {
+        const a = words(res[last][k].transcript).slice(this._seen[last] || 0).join(' ');
+        if (a) alts.push((prefix ? prefix + ' ' : '') + a);
+      }
+      this._pending = { alts, counts: Array.from(res).map(r => words(r[0] && r[0].transcript).length), final: allFinal };
+      if (!(this._judge(this._pending) || {}).ignore) this.onPartial(text);
+      this._schedule(this._pending);
+    }
+
+    /** Bewertung der besten Hypothese: die erste, die nicht nur aus Füllwörtern besteht. */
+    _judge(p) {
+      if (!this.judge) return null;
+      let first = null;
+      for (const a of p.alts) {
+        const j = this.judge(a) || {};
+        if (!j.ignore) return j;
+        first = first || j;
+      }
+      return first;
+    }
+
+    _schedule(p) {
+      clearTimeout(this._commitTimer);
+      if (!this._waiter) return;                         // App verarbeitet gerade -> später
+      const j = this._judge(p);
+      if (j && j.ignore && p.final) { this._consume(p); return; }
+      let delay = j && j.delay !== undefined ? j.delay : this.silenceMs;
+      if (p.final) delay = Math.min(delay, j && j.ignore ? 0 : 200);
+      this._commitTimer = setTimeout(() => this._commit(), delay);
+    }
+
+    _consume(p) {
+      p.counts.forEach((c, i) => { this._seen[i] = Math.max(this._seen[i] || 0, c); });
+      if (this._pending === p) this._pending = null;
+    }
+
+    _commit() {
+      clearTimeout(this._commitTimer);
+      const p = this._pending;
+      if (!p) return;
+      this._consume(p);
+      const j = this._judge(p);
+      if (j && j.ignore) return;                         // nur Füllwörter / Nachzügler
+      if (this._waiter) this._resolve(p.alts);
+    }
+
+    _resolve(v) {
+      const w = this._waiter;
+      this._waiter = null;
+      if (w) w(v);
+    }
+
+    /** Erkennung anhalten (z. B. während der Ansage, damit das Mikro sie nicht mithört). */
+    _stopWeb() {
+      this._webActive = false;
+      clearTimeout(this._commitTimer);
+      this._pending = null;
+      const rec = this._rec;
+      this._rec = null;
+      this._ready = false;
+      if (rec) { try { rec.abort(); } catch (e) { /* egal */ } }
+      this._resolve(null);
     }
 
     async _listenNative() {
@@ -107,7 +214,8 @@
           latest = d.matches;
           this.onPartial(d.matches[0]);
           clearTimeout(silenceTimer);
-          silenceTimer = setTimeout(finish, this.silenceMs);
+          const j = this._judge({ alts: d.matches });
+          silenceTimer = setTimeout(finish, j && j.delay !== undefined && !j.ignore ? j.delay : this.silenceMs);
         }));
         handles.push(await SR.addListener('listeningState', d => {
           if (d && d.status === 'stopped') setTimeout(finish, 150);
@@ -124,7 +232,7 @@
 
     stop() {
       this._stopRequested = true;
-      if (this._rec) { try { this._rec.abort(); } catch (e) { /* egal */ } }
+      this._stopWeb();
       if (this._nativeStop) this._nativeStop();
     }
 
@@ -136,17 +244,18 @@
       this._stopRequested = false;
       this.listening = true;
       do {
-        while (this.speaking) await sleep(120);
+        while (this.speaking) await sleep(60);
         if (this._stopRequested) break;
-        this.onState('listening');
+        this.onState(this.native || this._ready ? 'listening' : 'starting');
         const epoch = this._epoch;
         const alts = await this.listenOnce();
         if (alts && alts.length && !this._stopRequested && epoch === this._epoch) {
           this.onState('processing');
           await this.onResult(alts);
         }
-        if (this.handsFree) await sleep(this.native ? 300 : 150);
+        if (this.handsFree && this.native) await sleep(300);
       } while (this.handsFree && !this._stopRequested);
+      this._stopWeb();
       this.listening = false;
       this.onState('idle');
     }
@@ -157,12 +266,20 @@
      */
     async say(input) {
       if (!this.ttsEnabled || !input) return;
-      const parts = (Array.isArray(input) ? input : [{ text: String(input) }]).filter(p => p && p.text);
-      if (!parts.length) return;
+      const raw = (Array.isArray(input) ? input : [{ text: String(input) }]).filter(p => p && p.text);
+      if (!raw.length) return;
+      // Teile mit gleicher Betonung zusammenfassen: jede einzelne Ansage kostet auf dem iPhone eine Pause
+      const parts = [];
+      for (const p of raw) {
+        const prev = parts[parts.length - 1];
+        const k = q => JSON.stringify(this._params(q));
+        if (prev && k(prev) === k(p)) prev.text += (/[.!?…,:;]$/.test(prev.text.trim()) ? ' ' : '. ') + p.text;
+        else parts.push(Object.assign({}, p));
+      }
       const wasListening = this.listening;
       this.speaking = true;
       this._epoch = (this._epoch || 0) + 1;
-      if (wasListening) { if (this._rec) try { this._rec.abort(); } catch (e) { /* egal */ } if (this._nativeStop) this._nativeStop(); }
+      if (wasListening) { this._stopWeb(); if (this._nativeStop) this._nativeStop(); }
       this.onState('speaking');
       try {
         if (!this.native && root.speechSynthesis) root.speechSynthesis.cancel();

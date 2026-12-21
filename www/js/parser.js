@@ -12,7 +12,7 @@
   'use strict';
 
   const MULT = {
-    triple: 3, tripel: 3, trippel: 3, tripple: 3, treble: 3, triplet: 3,
+    triple: 3, tripel: 3, trippel: 3, tripple: 3, treble: 3, triplet: 3, trible: 3, tribble: 3, tribel: 3, tripl: 3,
     dreifach: 3, dreifache: 3, dreifachen: 3, dreifacher: 3, t: 3, tr: 3,
     double: 2, doppel: 2, doppelt: 2, doppelte: 2, doppelten: 2, doppelter: 2,
     zweifach: 2, zweifache: 2, d: 2, dbl: 2, dobble: 2, doppler: 2,
@@ -62,7 +62,7 @@
     if (w === 'ein' || w === 'eine' || w === 'einen') return null; // Artikel
     const h = /^(ein)?hundert(?:und)?(.*)$/.exec(w);
     if (h) {
-      const rest = below100(h[2]);
+      const rest = h[2] === 'ein' || h[2] === 'eins' ? 1 : below100(h[2]);
       return rest === null ? null : 100 + rest;
     }
     return below100(w);
